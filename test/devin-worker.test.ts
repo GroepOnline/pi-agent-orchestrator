@@ -47,12 +47,12 @@ import {
   taskPaths,
 } from "../scripts/devin-worker.mjs";
 
-// Models `git symbolic-ref HEAD` inside a managed worktree: the session left the
+// Models `git branch --show-current` inside a managed worktree: the session left the
 // task branch checked out (worktree dir name is the branch minus "devin/").
 function managedHead(command: string, args: string[], options?: { cwd?: string }) {
-  if (command !== "git" || args[0] !== "symbolic-ref") return null;
+  if (command !== "git" || args[0] !== "branch" || args[1] !== "--show-current") return null;
   const dir = basename(options?.cwd ?? "").replace(/^[0-9a-f]{64}-/, "");
-  return { stdout: `refs/heads/devin/${dir}\n`, stderr: "" };
+  return { stdout: `devin/${dir}\n`, stderr: "" };
 }
 
 const CATALOG = JSON.stringify({
@@ -1084,9 +1084,10 @@ describe("argument parsing", () => {
   it("names a refused flag without echoing its value", async () => {
     const value = "cloud-session-value-abc";
     expect(() => assertNoCloudRoute({}, [`--cloud=${value}`])).toThrow(/\(--cloud\)/);
-    expect(() => assertNoCloudRoute({}, [`--cloud=${value}`])).not.toThrow(/cloud-session-value-abc/);
-    expect(() => assertNoCloudRoute({}, ["https://api.devin.ai/sessions?token=abc123"])).toThrow(/a Devin cloud argument/);
-    expect(() => assertNoCloudRoute({}, ["https://api.devin.ai/sessions?token=abc123"])).not.toThrow(/token=abc123/);
+    expect(() => assertNoCloudRoute({}, [`--cloud=${value}`])).not.toThrow(value);
+    const token = "abc123";
+    expect(() => assertNoCloudRoute({}, [`https://api.devin.ai/sessions?token=${token}`])).toThrow(/a Devin cloud argument/);
+    expect(() => assertNoCloudRoute({}, [`https://api.devin.ai/sessions?token=${token}`])).not.toThrow(`token=${token}`);
 
     const { repo, work } = await tempDirs();
     const warnings: string[] = [];
@@ -1610,9 +1611,9 @@ describe("devin command construction", () => {
         now: () => new Date("2026-11-12T12:00:00.000Z"),
         execFile: async (command: string, args: string[]) => {
           calls.push([command, ...args]);
-          if (command === "git" && args[0] === "symbolic-ref") {
-            if (head === "detached") throw Object.assign(new Error("not a symbolic ref"), { code: 1 });
-            return { stdout: "refs/heads/devin/other-branch\n", stderr: "" };
+          if (command === "git" && args[0] === "branch" && args[1] === "--show-current") {
+            if (head === "detached") return { stdout: "", stderr: "" };
+            return { stdout: "devin/other-branch\n", stderr: "" };
           }
           if (command === "devin") return { stdout: CATALOG, stderr: "" };
           if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };

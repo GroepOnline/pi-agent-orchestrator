@@ -1646,17 +1646,12 @@ export function assertNoSensitiveCommits(diffText, issue, paths) {
  */
 async function assertManagedBranchCheckedOut({ ctx, paths, task, env }) {
   const expected = `refs/heads/${paths.branch}`;
-  let current = "";
-  try {
-    const head = await run(ctx.execFile, "git", ["symbolic-ref", "--quiet", "HEAD"], {
-      cwd: paths.worktreePath,
-      timeoutMs: 15_000,
-      env,
-    });
-    current = head.stdout.trim();
-  } catch {
-    // Detached HEAD: symbolic-ref exits non-zero.
-  }
+  const head = await run(ctx.execFile, "git", ["branch", "--show-current"], {
+    cwd: paths.worktreePath,
+    timeoutMs: 15_000,
+    env,
+  });
+  const current = head.stdout.trim() ? `refs/heads/${head.stdout.trim()}` : "";
   if (current !== expected) {
     throw new WorkerError(
       `Refusing to publish ${task.issue}: the Devin session left ${current ? JSON.stringify(current) : "a detached HEAD"} checked out instead of ${expected}. Nothing was pushed. Worktree kept at ${paths.worktreePath}.`,
@@ -2016,7 +2011,7 @@ async function runOne(task, ctx) {
   } catch (error) {
     if (error?.preserveProcessGroupClaims === true) {
       await lane?.markProcessGroupPreserved?.().catch(() => {});
-      release = async () => {};
+      release = async () => { /* empty */ };
     }
     result = failureResult(error);
   }
