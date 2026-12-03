@@ -973,24 +973,49 @@ describe("child output", () => {
     const { root } = await tempDirs();
     const expectedBytes = 512 * 1024;
     let writtenBytes = 0;
-    const stdout = new Writable({
+    const child = new EventEmitter();
+    const stdout = new EventEmitter() as EventEmitter & {
+      pipe: (destination: Writable) => Writable;
+      unpipe: (destination: Writable) => void;
+    };
+    const stderr = new EventEmitter() as EventEmitter & {
+      pipe: (destination: Writable) => Writable;
+      unpipe: (destination: Writable) => void;
+    };
+    stdout.pipe = (destination) => {
+      setImmediate(() => {
+        child.emit("exit", 0, null);
+        setImmediate(() => {
+          destination.write(Buffer.alloc(expectedBytes, 120));
+          child.emit("close", 0, null);
+        });
+      });
+      return destination;
+    };
+    stdout.unpipe = () => {};
+    stderr.pipe = (destination) => destination;
+    stderr.unpipe = () => {};
+    Object.assign(child, { pid: 1234, stdout, stderr, kill: () => true });
+    const logStream = new Writable({
       write(chunk, _encoding, callback) {
         writtenBytes += chunk.length;
-        setTimeout(callback, 2);
+        callback();
       },
     });
 
     const result = await defaultSpawn(
-      process.execPath,
-      ["-e", `process.stdout.write(Buffer.alloc(${expectedBytes}, 120), () => process.exit(0))`],
+      "devin",
+      [],
       {
         cwd: root,
         env: process.env,
         stdoutPath: join(root, "stdout.log"),
         stderrPath: join(root, "stderr.log"),
         timeoutMs: 10_000,
+        spawnImpl: () => child,
+        waitForProcessGroupImpl: async () => true,
         createWriteStreamImpl: (path: string) => path.endsWith("stdout.log")
-          ? stdout
+          ? logStream
           : new Writable({ write(_chunk, _encoding, callback) { callback(); } }),
       },
     );
