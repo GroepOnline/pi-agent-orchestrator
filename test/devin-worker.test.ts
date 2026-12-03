@@ -340,8 +340,8 @@ describe("lanes and timeout", () => {
           if (
             stopPoint === "after-base"
             && command === "git"
-            && args.includes("--abbrev-ref")
-            && args.includes("origin/HEAD")
+            && args[0] === "symbolic-ref"
+            && args.includes("refs/remotes/origin/HEAD")
           ) {
             signalTarget.emit("SIGTERM");
           }
@@ -376,7 +376,7 @@ describe("lanes and timeout", () => {
         if (head) return head;
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         return { stdout: "", stderr: "" };
       },
       spawnCommand: async (
@@ -1037,11 +1037,14 @@ describe("argument parsing", () => {
           if (head) return head;
           if (command === "devin") return { stdout: CATALOG, stderr: "" };
           if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-          if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+          if (command === "git" && args[0] === "symbolic-ref") {
+            throw Object.assign(new Error("origin/HEAD is not set"), { code: 1, stderr: "" });
+          }
           if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
             return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
           }
           if (args[0] === "status") return { stdout: " M src/app.ts\n", stderr: "" };
+          if (command === "gh" && args[0] === "repo") return { stdout: "main\n", stderr: "" };
           if (command === "gh") return { stdout: "https://github.com/example/repo/pull/12\n", stderr: "" };
           return { stdout: "", stderr: "" };
         },
@@ -1142,7 +1145,7 @@ describe("devin command construction", () => {
         execCalls.push({ command, args: [...args] });
         if (command === "devin" && args[0] === "models") return { stdout: CATALOG, stderr: "" };
         if (command === "git" && args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (command === "git" && args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (command === "git" && args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (command === "git" && args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1234,7 +1237,7 @@ describe("devin command construction", () => {
         if (head) return head;
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "worktree" && args[1] === "add") currentTime = new Date("2026-11-30T10:00:00.000Z");
         if (args[0] === "status") return { stdout: " M src/app.ts\n", stderr: "" };
         if (command === "gh") return { stdout: "https://github.com/example/repo/pull/13\n", stderr: "" };
@@ -1327,7 +1330,7 @@ describe("devin command construction", () => {
           commands.push(args[0] ?? command);
           if (command === "devin") return { stdout: CATALOG, stderr: "" };
           if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-          if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+          if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
           if (args[0] === "status") return { stdout: item.status, stderr: "" };
           return { stdout: "", stderr: "" };
         },
@@ -1347,7 +1350,7 @@ describe("devin command construction", () => {
         if (head) return head;
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1469,7 +1472,7 @@ describe("devin command construction", () => {
         commands.push(args[0] ?? command);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "log") {
           logArgs = [...args];
           const mergeOnlyPaths = args.includes("--diff-merges=separate") ? ".env\n" : "";
@@ -1508,7 +1511,7 @@ describe("devin command construction", () => {
         calls.push([command, ...args]);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${committedHead}\n`, stderr: "" };
         }
@@ -1543,7 +1546,7 @@ describe("devin command construction", () => {
         calls.push([command, ...args]);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: "\n", stderr: "" };
         }
@@ -1581,7 +1584,7 @@ describe("devin command construction", () => {
         calls.push([command, ...args]);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1617,7 +1620,7 @@ describe("devin command construction", () => {
           }
           if (command === "devin") return { stdout: CATALOG, stderr: "" };
           if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-          if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+          if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
           if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
             return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
           }
@@ -1654,7 +1657,7 @@ describe("devin command construction", () => {
         calls.push([command, ...args]);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "diff") return { stdout: "", stderr: "" };
         if (args[0] === "status") return { stdout: "", stderr: "" };
         return { stdout: "", stderr: "" };
@@ -1684,7 +1687,7 @@ describe("devin command construction", () => {
         calls.push([command, ...args]);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1727,7 +1730,7 @@ describe("devin command construction", () => {
         calls.push([command, ...args]);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1773,7 +1776,7 @@ describe("devin command construction", () => {
         calls.push([command, ...args]);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1814,7 +1817,7 @@ describe("devin command construction", () => {
         calls.push([command, ...args]);
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1857,7 +1860,7 @@ describe("devin command construction", () => {
         if (head) return head;
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1890,7 +1893,7 @@ describe("devin command construction", () => {
         if (head) return head;
         if (command === "devin") return { stdout: CATALOG, stderr: "" };
         if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-        if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+        if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
         if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
           return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
         }
@@ -1940,7 +1943,7 @@ describe("devin command construction", () => {
           if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
             return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
           }
-          if (args.includes("--abbrev-ref") && args.includes("origin/HEAD")) return { stdout: "origin/main\n", stderr: "" };
+          if (args[0] === "symbolic-ref" && args.includes("refs/remotes/origin/HEAD")) return { stdout: "refs/remotes/origin/main\n", stderr: "" };
           if (args[0] === "rev-parse" && args.includes("HEAD")) return { stdout: `${headBranch}\n`, stderr: "" };
           if (args[0] === "status") return { stdout: " M src/app.ts\n", stderr: "" };
           if (command === "gh") return { stdout: "https://github.com/example/repo/pull/13\n", stderr: "" };
@@ -1970,7 +1973,7 @@ describe("local CLI only", () => {
   it("refuses cloud flags, an API key, and remote routes without starting devin", async () => {
     const secret = "super-secret-key-value";
     expect(() => assertNoCloudRoute({ DEVIN_API_KEY: secret })).toThrow(/DEVIN_API_KEY/);
-    expect(() => assertNoCloudRoute({ DEVIN_API_KEY: secret })).not.toThrow(/super-secret-key-value/);
+    expect(() => assertNoCloudRoute({ DEVIN_API_KEY: secret })).not.toThrow(expect.stringContaining(secret));
     expect(() => assertNoCloudRoute({ DEVIN_WORKER_ROUTE: "cloud" })).toThrow(/cloud\/remote/);
     expect(() => assertNoCloudRoute({ COMPOSIO_DEVIN_MCP: "1" })).toThrow(/COMPOSIO_DEVIN_MCP/);
     expect(() => assertLocalCliArgv(["--cloud", "--print=fix tests"])).toThrow(/--cloud/);
@@ -2026,7 +2029,7 @@ describe("local CLI only", () => {
           if (head) return head;
           if (command === "devin") return { stdout: CATALOG, stderr: "" };
           if (args.includes("--show-toplevel")) return { stdout: `${repo}\n`, stderr: "" };
-          if (args.includes("--abbrev-ref")) return { stdout: "origin/main\n", stderr: "" };
+          if (args[0] === "symbolic-ref") return { stdout: "refs/remotes/origin/main\n", stderr: "" };
           if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) {
             return { stdout: `${COMMIT_SHA}\n`, stderr: "" };
           }

@@ -1190,10 +1190,12 @@ async function run(execFile, command, args, options) {
     if (error?.code === "ENOENT") {
       throw new WorkerError(`Executable not found: ${command}.`, EXIT.FAILED);
     }
-    throw new WorkerError(
+    const wrapped = new WorkerError(
       `${command} ${args[0] ?? ""} failed: ${redactSecrets(execMessage(error))}`,
       EXIT.FAILED,
     );
+    wrapped.code = error?.code;
+    throw wrapped;
   }
 }
 
@@ -1956,14 +1958,16 @@ async function executeTask(task, ctx) {
 
 async function resolveBaseBranch(repo, execFile, env) {
   try {
-    const head = await run(execFile, "git", ["rev-parse", "--abbrev-ref", "origin/HEAD"], {
+    const head = await run(execFile, "git", ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], {
       cwd: repo,
       timeoutMs: 15_000,
       env,
     });
     const value = head.stdout.trim();
-    if (value.startsWith("origin/")) return value.slice("origin/".length);
-  } catch {
+    if (value.startsWith("refs/remotes/origin/")) return value.slice("refs/remotes/origin/".length);
+    throw new WorkerError("Could not resolve the target repository default branch from origin/HEAD.", EXIT.FAILED);
+  } catch (error) {
+    if (error?.code !== 1) throw error;
     // Fall through to gh when the clone has no origin/HEAD.
   }
   const viewed = await run(
@@ -1980,6 +1984,7 @@ async function resolveBaseBranch(repo, execFile, env) {
 }
 
 async function runOne(task, ctx) {
+  // No lane has been acquired yet.
   let release = async () => { /* empty */ };
   let lane;
   let result;
@@ -2011,6 +2016,7 @@ async function runOne(task, ctx) {
   } catch (error) {
     if (error?.preserveProcessGroupClaims === true) {
       await lane?.markProcessGroupPreserved?.().catch(() => {});
+      // Keep process-group claims until shutdown is confirmed.
       release = async () => { /* empty */ };
     }
     result = failureResult(error);
