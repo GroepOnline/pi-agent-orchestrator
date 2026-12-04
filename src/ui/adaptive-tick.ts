@@ -1,20 +1,33 @@
 /**
- * adaptive-tick.ts — Self-rescheduling setTimeout loop shared by live widgets.
+ * adaptive-tick.ts — Adaptive repaint cadence for the live widgets.
  *
- * Prevents render pileup (unlike setInterval) and keeps active/idle cadence
- * in one place so AgentWidget and AgentTopWidget do not fork timer logic.
+ * The tick no longer owns a timer. It leases frames from the shared
+ * `MotionClock`, so the dashboard, the widget and the AGENT TOP strip share one
+ * process-wide animation timer instead of three independent `setTimeout`
+ * loops. Leasing is ref-counted by the clock: when the last widget disposes the
+ * clock drops its timer and the process goes animation-free.
+ *
+ * Cadence still adapts (fast while work is active, slow while idle) — the
+ * consumer calls `setIntervalMs()` and the clock re-arms with the new period.
  */
 
+import { getMotionClock, type MotionClock } from "./motion.js";
+
+let tickCount = 0;
+
 export class AdaptiveTick {
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly key: string;
+  private release: (() => void) | undefined;
   private intervalMs: number;
 
   constructor(
     private readonly isAlive: () => boolean,
     private readonly onTick: () => void,
     initialIntervalMs: number,
+    private readonly clock: MotionClock = getMotionClock(),
   ) {
     this.intervalMs = initialIntervalMs;
+    this.key = `adaptive-tick:${++tickCount}`;
   }
 
   get currentIntervalMs(): number {
@@ -22,41 +35,38 @@ export class AdaptiveTick {
   }
 
   setIntervalMs(ms: number): void {
-    this.intervalMs = ms;
+    this.intervalMs = Math.max(1, Math.floor(ms));
+    if (this.release) this.clock.setCadence(this.key, this.intervalMs);
   }
 
   get running(): boolean {
-    return this.timer !== undefined;
+    return this.release !== undefined;
   }
 
   ensure(intervalMs?: number): void {
-    if (intervalMs !== undefined) this.intervalMs = intervalMs;
-    if (!this.timer) this.schedule(this.intervalMs);
+    if (intervalMs !== undefined) this.setIntervalMs(intervalMs);
+    if (this.release) return;
+    this.release = this.clock.lease(
+      this.key,
+      this.intervalMs,
+      () => this.onTick(),
+      { isAlive: this.isAlive },
+    );
   }
 
-  /** Restart the loop immediately with the given interval (or current). */
+  /** Restart the period from now with the given interval (or the current one). */
   reschedule(intervalMs?: number): void {
-    if (intervalMs !== undefined) this.intervalMs = intervalMs;
-    this.schedule(this.intervalMs);
+    if (intervalMs !== undefined) this.setIntervalMs(intervalMs);
+    if (!this.release) {
+      this.ensure();
+      return;
+    }
+    this.clock.setCadence(this.key, this.intervalMs);
   }
 
   stop(): void {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
-  }
-
-  private schedule(intervalMs: number): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      if (!this.isAlive()) return;
-      this.onTick();
-      // Continue only when stop() was not called during onTick.
-      // (reschedule/ensure during onTick leaves a live handle — replace it.)
-      if (this.timer !== undefined) {
-        this.schedule(this.intervalMs);
-      }
-    }, intervalMs);
+    if (!this.release) return;
+    this.release();
+    this.release = undefined;
   }
 }

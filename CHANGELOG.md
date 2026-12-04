@@ -2,7 +2,37 @@
 
 ## [Unreleased]
 
-No unreleased changes. The repository is now on the 0.19.x release train.
+### Motion system
+
+- Added `src/ui/motion.ts`: the motion grammar — design tokens (`MOTION`), pure
+  easing (`easeSine`, `easeCubic`, `easeExpo`, `spring`, `pulseLevel`,
+  `breatheTone`, `settleLevel`, `flashLevel`), time-based phase
+  (`phaseAt`, `frameIndexAt`), a `FramePacer`, the `resolveCadence()` policy and a
+  single process-wide `MotionClock`.
+- Added `src/ui/render-scheduler.ts` and moved the duplicated three-phase
+  debounce (rate limit → coalesce → microtask) out of the dashboard and the
+  conversation viewer into one policy driven by `MOTION.budget`.
+- `AdaptiveTick` and `SpinnerEngine` now lease frames from the shared clock
+  instead of owning `setTimeout`/`setInterval` loops; dashboard, compact widget,
+  AGENT TOP strip and the foreground spinner run on one timer that stops when
+  nothing is animating. The spinner showcase rotation leases the clock too.
+- Animation phase is derived from wall-clock time (`frameIndexAt`) rather than a
+  per-component frame counter, so repaint jitter slows motion instead of jumping
+  or skipping it, and two renders at the same timestamp are identical.
+- Progress bars and capacity meters fill in eighth blocks (`▏▎▍▌▋▊▉█`) so
+  progress advances within a cell and keeps a fixed width.
+- Finished rows settle from success to dim on a spring; the running card's
+  activity gutter breathes on the spinner's phase; the footer status flash fades
+  instead of switching off after a stray timer.
+- A running agent's card reserves its turn-budget row for the whole run, so the
+  card no longer grows a line (and shifts its neighbours) when a turn budget
+  becomes known.
+- Documented the model in [docs/motion-system.md](docs/motion-system.md) and
+  linked it from the documentation index.
+- Tests: `test/motion-clock.test.ts`, `test/motion-easing.test.ts`,
+  `test/motion-continuity.test.ts` plus shared-clock coverage in
+  `test/adaptive-tick.test.ts` prove one timer, bounded per-frame deltas, wrapped
+  phases, fixed geometry and zero motion frames at rest.
 
 ---
 

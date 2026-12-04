@@ -1,8 +1,9 @@
 import type { AnimationStyle } from "../agent-registry.js";
 import { logger } from "../logger.js";
+import { getMotionClock, MOTION } from "./motion.js";
 
-/** Default cadence for terminal animation frames. */
-export const ANIMATION_INTERVAL = 80;
+/** Default cadence for terminal animation frames (see `MOTION.frame.primary`). */
+export const ANIMATION_INTERVAL: number = MOTION.frame.primary;
 
 /**
  * Spinner catalogue. Dashboard-safe styles use single-cell glyphs so cards and
@@ -357,8 +358,11 @@ export interface SpinnerOptions {
   colorizer?: (text: string) => string;
 }
 
+let spinnerEngineCount = 0;
+
 export class SpinnerEngine {
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private release: (() => void) | undefined;
+  private readonly leaseKey: string;
   private currentFrameIndex = 0;
   private isTerminated = false;
 
@@ -375,6 +379,7 @@ export class SpinnerEngine {
     this.prefix = options.prefix ?? "";
     this.suffix = options.suffix ?? "";
     this.colorizer = options.colorizer;
+    this.leaseKey = `spinner-engine:${++spinnerEngineCount}`;
   }
 
   public getFrame(): string {
@@ -391,15 +396,16 @@ export class SpinnerEngine {
   public start(
     terminalMode = typeof process !== "undefined" && process.stdout?.write !== undefined,
   ): this {
-    if (this.timer) return this;
+    if (this.release) return this;
     this.isTerminated = false;
 
     if (terminalMode) process.stdout.write("\x1B[?25l");
 
-    this.timer = setInterval(() => {
+    // Leased from the shared clock: one process-wide timer, no owned interval.
+    this.release = getMotionClock().lease(this.leaseKey, this.interval, () => {
       this.currentFrameIndex++;
       if (terminalMode && !this.isTerminated) process.stdout.write(`\r${this.toString()}`);
-    }, this.interval);
+    });
 
     return this;
   }
@@ -408,9 +414,9 @@ export class SpinnerEngine {
     finalMessage?: string,
     terminalMode = typeof process !== "undefined" && process.stdout?.write !== undefined,
   ): void {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
+    if (this.release) {
+      this.release();
+      this.release = undefined;
     }
     this.isTerminated = true;
 
@@ -460,13 +466,13 @@ export function runShowcase(): void {
   });
 
   engine.start();
-  const rotation = setInterval(() => {
+  const cancelRotation = getMotionClock().lease("spinner-showcase:rotation", MOTION.duration.showcase, () => {
     styleIndex = (styleIndex + 1) % styles.length;
     engine.update({ style: styles[styleIndex] });
-  }, 2500);
+  });
 
   process.once("SIGINT", () => {
-    clearInterval(rotation);
+    cancelRotation();
     engine.stop("Spinner showcase stopped.", true);
   });
 }

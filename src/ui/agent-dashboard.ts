@@ -16,6 +16,7 @@ import type { AgentManager } from "../agent-manager.js";
 import { getDashboardKeybindings, getDashboardRefreshInterval, getUiStyle } from "../agent-registry.js";
 import type { SubagentScheduler } from "../schedule.js";
 import type { AgentRecord } from "../types.js";
+import { AdaptiveTick } from "./adaptive-tick.js";
 import {
   buildDashboardBodyLines,
   type DashboardRenderState,
@@ -36,7 +37,16 @@ import {
   matchDashboardKey,
 } from "./dashboard-keybindings.js";
 import { getWidgetMetrics } from "./global-registry.js";
+import {
+  FramePacer,
+  flashLevel,
+  frameIndexAt,
+  getMotionClock,
+  MOTION,
+  resolveCadence,
+} from "./motion.js";
 import { RenderMetrics, type RenderMetricsSnapshot } from "./render-metrics.js";
+import { RenderScheduler } from "./render-scheduler.js";
 import { buildSnapshotHash } from "./snapshot-hash.js";
 import {
   type BoxChars,
@@ -55,18 +65,6 @@ import {
 const MIN_VIEWPORT = 8;
 export const DASHBOARD_HEIGHT_PCT = 100;
 
-/** Fast refresh when agents are running (5 fps). */
-const ACTIVE_REFRESH_MS = 200;
-
-/** Fastest possible refresh (10 fps) for very large agent lists. */
-const TURBO_REFRESH_MS = 100;
-
-/** Aggressive refresh (6.7 fps) for large agent lists (50+ agents). */
-const HIGH_LOAD_REFRESH_MS = 150;
-
-/** Minimum time between render calls, even under pressure (60 fps cap). */
-const MIN_RENDER_GAP_MS = 16;
-
 export interface AgentDashboardOptions {
   manager: AgentManager;
   agentActivity: Map<string, AgentActivity>;
@@ -83,7 +81,12 @@ export class AgentDashboard implements Component {
   private selectedIndex = 0;
   private closed = false;
   private agents: AgentRecord[] = [];
-  private spinnerFrame = 0;
+  /** Wall-clock anchor for time-based motion phase (never a frame counter). */
+  private readonly motionAnchor = Date.now();
+  /** Minimum gap between motion-only repaints. */
+  private readonly paintPacer = new FramePacer(MOTION.budget.dashboardPaint);
+  /** Shared debounce/rate-limit policy for host redraws. */
+  private readonly renderScheduler: RenderScheduler;
   private bodyLineCount = 0;
   private bodyFocusLineByAgentId = new Map<string, number>();
 
@@ -104,18 +107,11 @@ export class AgentDashboard implements Component {
   private showTree = false;
   /** Scroll offset for scrollable overlays (help, tree, schedules, perf). */
   private subViewScrollOffset = 0;
-  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Adaptive repaint cadence, leased from the shared motion clock. */
+  private readonly tick: AdaptiveTick;
 
   // ── Performance: debounce & rate limiting ──
 
-  /** Debounce state: true while a microtask render is pending. */
-  private renderPending = false;
-
-  /** Timestamp of the last actual render for rate limiting. */
-  private lastRenderTime = 0;
-
-  /** Debounce timer handle for coalescing multiple rapid state changes. */
-  private coalesceTimer: ReturnType<typeof setTimeout> | null = null;
 
   // ── Performance: memoized theme ──
 
@@ -167,8 +163,26 @@ export class AgentDashboard implements Component {
     private readonly options: AgentDashboardOptions,
     private readonly done: (result: undefined) => void,
   ) {
+    this.renderScheduler = new RenderScheduler({
+      requestFrame: () => this.tui.requestRender?.(),
+      isClosed: () => this.closed,
+      onRequest: () => this.renderMetrics.recordRequested(),
+    });
+    this.tick = new AdaptiveTick(
+      () => !this.closed,
+      () => this.refreshTick(),
+      MOTION.cadence.idle,
+    );
     this.refreshAgents();
     this.startRefreshTimer();
+  }
+
+  /**
+   * Time-derived glyph frame. Motion speed is a function of the wall clock, so
+   * a slow or jittery repaint slows the animation instead of jumping it.
+   */
+  private currentFrame(now = Date.now()): number {
+    return frameIndexAt(this.motionAnchor, now, MOTION.frame.primary);
   }
 
   // ════════════════════════════════════════════════════════════════
@@ -176,50 +190,42 @@ export class AgentDashboard implements Component {
   // ════════════════════════════════════════════════════════════════
 
   /**
-   * Compute the optimal refresh interval based on current agent state.
-   * - 100+ agents: TURBO_REFRESH_MS (100ms) — high throughput, rapid state changes
-   * - 50-99 agents: HIGH_LOAD_REFRESH_MS (150ms) — balanced for medium-large lists
-   * - Running/queued agents: ACTIVE_REFRESH_MS (200ms) — captures state transitions
-   * - Idle with < 50 agents: getDashboardRefreshInterval() (750ms) — low overhead
+   * Cadence for the current state, from the shared `resolveCadence()` policy:
+   * 100+ agents → turbo, 50-99 → high load, work in flight → active, else the
+   * configured idle period.
    */
   private computeRefreshInterval(): number {
-    const count = this.agents.length;
-    if (count >= 100) return TURBO_REFRESH_MS;
-    if (count >= 50) return HIGH_LOAD_REFRESH_MS;
-    if (this.hasRunningAgents()) return ACTIVE_REFRESH_MS;
-    return getDashboardRefreshInterval();
+    return resolveCadence("dashboard", {
+      agentCount: this.agents.length,
+      hasActive: this.hasRunningAgents(),
+      idleMs: getDashboardRefreshInterval(),
+    });
   }
 
   /**
-   * Start (or restart) the refresh timer with an adaptive interval.
-   * Interval adapts to agent count and activity level.
+   * Start (or restart) the adaptive refresh loop. Frames are leased from the
+   * shared motion clock, so the dashboard never owns a timer of its own.
    */
   private startRefreshTimer(): void {
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = null;
+    this.tick.ensure(this.computeRefreshInterval());
+  }
+
+  /** One adaptive tick: advance motion phase, refresh state, maybe repaint. */
+  private refreshTick(): void {
+    if (this.closed) return;
+
+    // Motion phase follows the clock, not the number of ticks that fired;
+    // render() derives it from the same anchor.
+    this.refreshAgents();
+
+    // Redraw on structural change, plus a bounded motion paint budget.
+    if (this.dirty || this.paintPacer.due(Date.now())) {
+      this.requestRender();
     }
 
+    // Re-arm with the cadence the new state deserves.
     const interval = this.computeRefreshInterval();
-
-    // Use setTimeout (self-rescheduling) instead of setInterval.
-    // Prevents render pileup when a render takes longer than the interval.
-    this.refreshTimer = setTimeout(() => {
-      this.refreshTimer = null;
-      if (this.closed) return;
-
-      // Always advance spinner for smooth animation even without user input.
-      this.spinnerFrame++;
-      this.refreshAgents();
-
-      // Only re-render if something actually changed or we're in active/turbo mode.
-      if (this.dirty || this.spinnerFrame % 3 === 0) {
-        this.requestRender();
-      }
-
-      // Self-reschedule with adaptive interval.
-      this.startRefreshTimer();
-    }, interval);
+    if (this.tick.currentIntervalMs !== interval) this.tick.reschedule(interval);
   }
 
   private hasRunningAgents(): boolean {
@@ -231,47 +237,12 @@ export class AgentDashboard implements Component {
   // ════════════════════════════════════════════════════════════════
 
   /**
-   * Coalesced render request with rate limiting.
-   *
-   * - First call in a burst: schedules via queueMicrotask (fires after current
-   *   synchronous work completes, batching all concurrent spawns).
-   * - Subsequent calls within 16ms of the last render: coalesced via setTimeout
-   *   so we never render more than ~60 fps.
-   * - Duplicate calls while pending: ignored (renderPending guard).
+   * Coalesced render request. The debounce/rate-limit policy lives in
+   * `RenderScheduler` so the dashboard and the conversation viewer cannot
+   * drift apart on frame budgets.
    */
   private requestRender(): void {
-    if (this.closed) return;
-
-    // Track request count for debounce effectiveness (called before debounce filtering).
-    this.renderMetrics.recordRequested();
-
-    const now = Date.now();
-    const elapsed = now - this.lastRenderTime;
-
-    // Rate limit: don't render more often than every 16ms.
-    if (this.lastRenderTime > 0 && elapsed < MIN_RENDER_GAP_MS) {
-      // Coalesce: schedule one render after the rate limit window expires.
-      if (!this.coalesceTimer && !this.renderPending) {
-        this.coalesceTimer = setTimeout(() => {
-          this.coalesceTimer = null;
-          this.lastRenderTime = 0; // force allow
-          this.requestRender();
-        }, MIN_RENDER_GAP_MS - elapsed);
-      }
-      return;
-    }
-
-    // Already pending — skip.
-    if (this.renderPending) return;
-
-    this.renderPending = true;
-
-    queueMicrotask(() => {
-      this.renderPending = false;
-      if (this.closed) return;
-      this.lastRenderTime = Date.now();
-      this.tui.requestRender?.();
-    });
+    this.renderScheduler.request();
   }
 
   // ════════════════════════════════════════════════════════════════
@@ -281,18 +252,9 @@ export class AgentDashboard implements Component {
   private close(): void {
     if (this.closed) return;
     this.closed = true;
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = null;
-    }
-    if (this.coalesceTimer) {
-      clearTimeout(this.coalesceTimer);
-      this.coalesceTimer = null;
-    }
-    if (this.statusMessageTimer) {
-      clearTimeout(this.statusMessageTimer);
-      this.statusMessageTimer = null;
-    }
+    this.tick.stop();
+    this.renderScheduler.dispose();
+    this.stopStatusFlash();
     this.done(undefined);
   }
 
@@ -407,22 +369,48 @@ export class AgentDashboard implements Component {
   // Input Handling
   // ════════════════════════════════════════════════════════════════
 
-  // ── Status message (temporary, shown in footer, auto-clears) ──
+  // ── Status message (temporary, shown in footer, fades out) ──
   private statusMessage = "";
-  private statusMessageTimer: ReturnType<typeof setTimeout> | null = null;
+  private statusMessageAt = 0;
+  private releaseStatusFlash: (() => void) | undefined;
 
-  /** Show a temporary status message in the dashboard footer. */
+  /** Current opacity of the status flash, 1 → 0 over its lifetime. */
+  private statusLevel(now = Date.now()): number {
+    if (!this.statusMessage) return 0;
+    return flashLevel(now - this.statusMessageAt);
+  }
+
+  private stopStatusFlash(): void {
+    this.releaseStatusFlash?.();
+    this.releaseStatusFlash = undefined;
+  }
+
+  /**
+   * Show a temporary status message. The fade runs on leased motion-clock
+   * frames — no owned timer — and the lease is released when it expires.
+   */
   private showStatus(msg: string): void {
     this.statusMessage = msg;
+    this.statusMessageAt = Date.now();
     this.dirty = true;
     this.requestRender();
-    if (this.statusMessageTimer) clearTimeout(this.statusMessageTimer);
-    this.statusMessageTimer = setTimeout(() => {
-      this.statusMessage = "";
-      this.statusMessageTimer = null;
-      this.dirty = true;
-      this.requestRender();
-    }, 3000);
+    this.stopStatusFlash();
+    // Lease only the fade tail: repaint at a quarter of the fade so the
+    // message dims smoothly, then release the lease and clear the text.
+    this.releaseStatusFlash = getMotionClock().lease(
+      `dashboard-status:${this.statusMessageAt}`,
+      Math.max(1, Math.round(MOTION.duration.flashFade / 4)),
+      () => {
+        if (this.closed) return;
+        if (Date.now() - this.statusMessageAt >= MOTION.duration.flash) {
+          this.statusMessage = "";
+          this.stopStatusFlash();
+        }
+        this.dirty = true;
+        this.requestRender();
+      },
+      { isAlive: () => !this.closed },
+    );
   }
 
   handleInput(data: string): void {
@@ -628,7 +616,6 @@ export class AgentDashboard implements Component {
         else { this.topSortKey = "duration"; this.topSortAsc = false; }
         this.topPage = 0;
         this.dirty = true;
-        this.spinnerFrame++;
         this.requestRender();
         return;
       }
@@ -637,7 +624,6 @@ export class AgentDashboard implements Component {
         else { this.topSortKey = "toolUses"; this.topSortAsc = false; }
         this.topPage = 0;
         this.dirty = true;
-        this.spinnerFrame++;
         this.requestRender();
         return;
       }
@@ -646,7 +632,6 @@ export class AgentDashboard implements Component {
         else { this.topSortKey = "lastSeen"; this.topSortAsc = false; }
         this.topPage = 0;
         this.dirty = true;
-        this.spinnerFrame++;
         this.requestRender();
         return;
       }
@@ -655,14 +640,12 @@ export class AgentDashboard implements Component {
         else { this.topSortKey = "name"; this.topSortAsc = false; }
         this.topPage = 0;
         this.dirty = true;
-        this.spinnerFrame++;
         this.requestRender();
         return;
       }
       if (key("pageLeft")) {
         this.topPage = Math.max(0, this.topPage - 1);
         this.dirty = true;
-        this.spinnerFrame++;
         this.requestRender();
         return;
       }
@@ -671,7 +654,6 @@ export class AgentDashboard implements Component {
         const totalPages = Math.max(1, Math.ceil(entries.length / this.getViewportHeight()));
         this.topPage = Math.min(totalPages - 1, this.topPage + 1);
         this.dirty = true;
-        this.spinnerFrame++;
         this.requestRender();
         return;
       }
@@ -799,7 +781,6 @@ export class AgentDashboard implements Component {
     }
 
     // Spinner: advance on user input for responsive feel.
-    this.spinnerFrame++;
     this.keepSelectedBodyLineVisible();
   }
 
@@ -849,12 +830,12 @@ export class AgentDashboard implements Component {
   // Render
   // ════════════════════════════════════════════════════════════════
 
-  private renderState(): DashboardRenderState {
+  private renderState(frame = this.currentFrame()): DashboardRenderState {
     return {
       agents: this.agents,
       selectedIndex: this.selectedIndex,
       selectedIds: this.selectedIds,
-      frame: this.spinnerFrame,
+      frame,
       agentActivity: this.options.agentActivity,
     };
   }
@@ -883,7 +864,8 @@ export class AgentDashboard implements Component {
     const safeWidth = Math.max(60, Math.min(requestedWidth, terminalCols - 2));
     const innerW = Math.max(1, safeWidth - 4);
 
-    const state = this.renderState();
+    const frame = this.currentFrame();
+    const state = this.renderState(frame);
     const lines = renderDashboardHeader(safeWidth, th, box, state, this.options.manager);
 
     if (this.showTree) {
@@ -941,14 +923,14 @@ export class AgentDashboard implements Component {
       lines.push(...renderTopTable(entries, this.topSortKey, this.topSortAsc, this.topPage, this.topPageSize, th, safeWidth, "t: back to list"));
     } else {
       // Body cache: rebuild when dirty OR when spinner changed (running agents need animation).
-      const needsSpinnerRebuild = this.hasRunningAgents() && this.cachedSpinnerFrame !== this.spinnerFrame;
+      const needsSpinnerRebuild = this.hasRunningAgents() && this.cachedSpinnerFrame !== frame;
       const needsResizeRebuild = this.cachedInnerW !== innerW;
       if (this.dirty || this.cachedBodyLines.length === 0 || needsSpinnerRebuild || needsResizeRebuild) {
         const body = buildDashboardBodyLines(innerW, th, box, state);
         this.cachedBodyLines = body.lines;
         this.cachedBodyFocusMap = body.focusLineByAgentId;
         this.cachedBodyLineCount = body.lines.length;
-        this.cachedSpinnerFrame = this.spinnerFrame;
+        this.cachedSpinnerFrame = frame;
         this.cachedInnerW = innerW;
       }
       this.bodyFocusLineByAgentId = this.cachedBodyFocusMap;
@@ -978,8 +960,12 @@ export class AgentDashboard implements Component {
     } else {
       lines.push(...renderDashboardDetailPanel(safeWidth, th, box, state, this.options.manager));
       // Show temporary status message in the footer.
-      if (this.statusMessage) {
-        lines.push(framedRow(`${th.highlight}⚠ ${this.statusMessage}${th.reset}`, innerW, th, box));
+      // Status flash brightness is time-derived, so it fades instead of
+      // switching off after a stray timer fires.
+      const level = this.statusLevel();
+      if (level > 0) {
+        const color = level > 0.5 ? th.highlight : th.dim;
+        lines.push(framedRow(`${color}⚠ ${this.statusMessage}${th.reset}`, innerW, th, box));
       }
       lines.push(...renderDashboardFooter(safeWidth, th, box, this.options.agentActivity));
     }
@@ -1011,18 +997,9 @@ export class AgentDashboard implements Component {
   }
 
   dispose(): void {
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = null;
-    }
-    if (this.coalesceTimer) {
-      clearTimeout(this.coalesceTimer);
-      this.coalesceTimer = null;
-    }
-    if (this.statusMessageTimer) {
-      clearTimeout(this.statusMessageTimer);
-      this.statusMessageTimer = null;
-    }
+    this.tick.stop();
+    this.renderScheduler.dispose();
+    this.stopStatusFlash();
     this.closed = true;
   }
 }
