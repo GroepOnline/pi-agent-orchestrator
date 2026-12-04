@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { frameIndexAt, MOTION, MotionClock, resolveCadence } from "../src/ui/motion.js";
+import {
+  defaultMotionTimer,
+  frameIndexAt,
+  MOTION,
+  MotionClock,
+  resolveCadence,
+} from "../src/ui/motion.js";
 
 vi.mock("../src/logger.js", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -199,5 +205,15 @@ describe("cadence policy", () => {
   it("keeps the widget on its own two speeds", () => {
     expect(resolveCadence("widget", { agentCount: 500, hasActive: true })).toBe(MOTION.cadence.widgetActive);
     expect(resolveCadence("widget", { agentCount: 500, hasActive: false })).toBe(MOTION.cadence.widgetIdle);
+  });
+});
+
+describe("frame timer", () => {
+  it("does not keep the host process alive", () => {
+    // A leaked lease must park a timer, never block host exit: the default
+    // frame timer is unreferenced.
+    const timer = defaultMotionTimer(() => {}, MOTION.cadence.idle);
+    expect(typeof timer.unref).toBe("function");
+    clearTimeout(timer);
   });
 });

@@ -293,6 +293,18 @@ export function resolveCadence(role: CadenceRole, input: CadenceInput): number {
 
 export type MotionTimer = ReturnType<typeof setTimeout>;
 
+/**
+ * Default frame timer. Unreferenced on purpose: an animation frame must never
+ * be the reason the process stays alive, so a lease that outlives its surface
+ * parks a timer instead of blocking host exit. Tests inject their own
+ * scheduler, which is also how the unref-ability here is pinned.
+ */
+export function defaultMotionTimer(callback: () => void, delayMs: number): MotionTimer {
+  const handle = setTimeout(callback, delayMs);
+  handle.unref?.();
+  return handle;
+}
+
 export interface MotionClockOptions {
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => MotionTimer;
@@ -338,7 +350,7 @@ export class MotionClock {
 
   constructor(options: MotionClockOptions = {}) {
     this.nowFn = options.now ?? (() => Date.now());
-    this.setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
+    this.setTimer = options.setTimer ?? defaultMotionTimer;
     this.clearTimerFn = options.clearTimer ?? ((handle) => clearTimeout(handle));
   }
 
