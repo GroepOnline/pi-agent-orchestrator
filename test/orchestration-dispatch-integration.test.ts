@@ -369,7 +369,7 @@ describe("orchestration-dispatch integration — Agent tool end-to-end", () => {
     const clock = getMotionClock();
     clock.cancelAll();
 
-    const resolvers: Array<() => void> = [];
+    const resolvers: (() => void)[] = [];
     installRunAgentMock("done", { deferred: { resolvers } });
     const { ctx, piCtx } = buildToolContext();
     const tool = createAgentTool(ctx);
