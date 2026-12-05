@@ -498,7 +498,9 @@ export class MotionClock {
     const dueKeys: string[] = [];
     for (const [key, lease] of this.leases) {
       if (!this.leaseAlive(lease)) {
-        this.leases.delete(key);
+        // A reentrant isAlive may have re-leased the key — drop the dead
+        // entry only, never its replacement.
+        if (this.leases.get(key) === lease) this.leases.delete(key);
         continue;
       }
       if (lease.nextDue <= now) {
@@ -523,7 +525,9 @@ export class MotionClock {
           key,
           error: error instanceof Error ? error.message : String(error),
         });
-        this.leases.delete(key);
+        // The callback may have re-leased its key before throwing — delete
+        // only when this entry still owns it.
+        if (this.leases.get(key) === lease) this.leases.delete(key);
         continue;
       }
       if (this.leases.get(key) === lease && !this.leaseAlive(lease)) {

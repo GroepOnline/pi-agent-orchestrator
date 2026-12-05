@@ -60,14 +60,16 @@ export class AdaptiveTick {
 
   /** Restart the period from now with the given interval (or the current one). */
   reschedule(intervalMs?: number): void {
+    const cadenceChanged =
+      intervalMs !== undefined && Math.max(1, Math.floor(intervalMs)) !== this.intervalMs;
     if (intervalMs !== undefined) this.setIntervalMs(intervalMs);
     if (!this.release || !this.clock.has(this.key)) {
       this.ensure();
       return;
     }
-    // setIntervalMs already re-armed when the cadence changed; without an
-    // argument the caller asked to restart the same period from now.
-    if (intervalMs === undefined) this.clock.setCadence(this.key, this.intervalMs);
+    // setIntervalMs already re-armed when the cadence changed; an unchanged
+    // (or absent) interval still means "restart the same period from now".
+    if (!cadenceChanged) this.clock.setCadence(this.key, this.intervalMs);
   }
 
   stop(): void {

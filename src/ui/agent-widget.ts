@@ -355,7 +355,11 @@ private renderWidget(tui: TUI, theme: Theme): string[] {
       else if (a.status === "queued") queuedCount++;
       else if (a.completedAt && this.shouldShowFinished(a.id, a.status)) {
         hasFinished = true;
-        if (updateNow - a.completedAt < MOTION.budget.settle) hasSettling = true;
+        // Only completed rows run the settle animation; errors/stopped rows
+        // must not hold the active cadence.
+        if (a.status === "completed" && updateNow - a.completedAt < MOTION.budget.settle) {
+          hasSettling = true;
+        }
       }
     }
     const snapshotHash = hash | 0;

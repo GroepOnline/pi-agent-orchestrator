@@ -220,8 +220,14 @@ export class AgentDashboard implements Component {
     this.refreshAgents();
 
     // Redraw on structural change; motion paints are also gated on active
-    // work so an idle dashboard does not repaint every poll.
-    if (this.dirty || (this.hasRunningAgents() && this.paintPacer.due(Date.now()))) {
+    // work so an idle dashboard does not repaint every poll. Sub-views with
+    // wall-clock content (top-view ages, schedule countdowns/spinners) keep
+    // paced paints while they are on screen — otherwise they freeze at idle.
+    const wantsMotionPaint =
+      this.hasRunningAgents() ||
+      this.topViewMode ||
+      (this.showSchedules && Boolean(this.options.scheduler?.isActive()));
+    if (this.dirty || (wantsMotionPaint && this.paintPacer.due(Date.now()))) {
       this.requestRender();
     }
 

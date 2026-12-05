@@ -397,7 +397,10 @@ export class SpinnerEngine {
   public start(
     terminalMode = typeof process !== "undefined" && process.stdout?.write !== undefined,
   ): this {
-    if (this.release) return this;
+    // A release whose lease was dropped by the clock (a throwing frame
+    // callback) is stale — fall through and lease again instead of trusting
+    // the dead handle.
+    if (this.release && getMotionClock().has(this.leaseKey)) return this;
     this.isTerminated = false;
 
     if (terminalMode) process.stdout.write("\x1B[?25l");
@@ -433,7 +436,12 @@ export class SpinnerEngine {
   public update(options: SpinnerOptions): void {
     if (options.style) this.frames = copyFrames(options.style);
     if (options.customFrames?.length) this.frames = [...options.customFrames];
-    if (options.interval !== undefined) this.interval = Math.max(1, options.interval);
+    if (options.interval !== undefined) {
+      this.interval = Math.max(1, options.interval);
+      // Keep the live lease cadence in sync so the repaint pacing cannot
+      // diverge from the glyph stepping rate.
+      if (this.release) getMotionClock().setCadence(this.leaseKey, this.interval);
+    }
     if (options.prefix !== undefined) this.prefix = options.prefix;
     if (options.suffix !== undefined) this.suffix = options.suffix;
     if (options.colorizer !== undefined) this.colorizer = options.colorizer;

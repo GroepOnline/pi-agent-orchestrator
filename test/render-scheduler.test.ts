@@ -118,7 +118,14 @@ describe("RenderScheduler", () => {
       requestFrame: () => s.renders.push(0),
       isClosed: () => closed,
     });
+    // Queued while open, closed before the flush: the microtask re-checks
+    // isClosed before painting, so this request must never render.
+    scheduler.request();
     closed = true;
+    vi.advanceTimersByTime(0);
+    expect(s.renders).toHaveLength(0);
+
+    // The early request() guard drops new work while closed.
     scheduler.request();
     vi.advanceTimersByTime(0);
     expect(s.renders).toHaveLength(0);
