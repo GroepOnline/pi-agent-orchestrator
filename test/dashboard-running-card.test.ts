@@ -62,7 +62,10 @@ vi.mock("../src/ui/dashboard/helpers.js", () => {
 });
 
 vi.mock("../src/ui/dashboard/progress.js", () => ({
-  renderTurnProgress: vi.fn((turn: number, max: number, _barWidth: number, _th: unknown) => {
+  renderTurnProgress: vi.fn((turn: number, max: number | null | undefined, _barWidth: number, _th: unknown) => {
+    // Mirror the real null path: a running card reserves its turn-budget row
+    // for the whole run, so it asks for progress before a budget is known.
+    if (max == null || max <= 0) return `⟳${turn}`;
     const pct = Math.round((turn / max) * 100);
     return `[${"▰".repeat(Math.round(turn / max * 10))}${"▱".repeat(Math.round((max - turn) / max * 10))}] ${pct}%`;
   }),

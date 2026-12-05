@@ -5,6 +5,7 @@
 import type { NotificationDetails } from "../types.js";
 import { formatMs, formatTokens, formatTurns } from "./agent-format.js";
 import { getTimeSpinnerFrameForRole } from "./animation.js";
+import { MOTION } from "./motion.js";
 import { Text } from "./tui-shim.js";
 
 interface NotificationTheme {
@@ -35,7 +36,7 @@ function renderOne(details: NotificationDetails, expanded: boolean, theme: Notif
   if (details.durationMs > 0) stats.push(formatMs(details.durationMs));
   if (stats.length > 0) line += `\n  ${stats.map((part) => theme.fg("dim", part)).join(` ${theme.fg("dim", "·")} `)}`;
 
-  const handoffGlyph = getTimeSpinnerFrameForRole("handoff", details.id, Date.now(), 180) || "⎿";
+  const handoffGlyph = getTimeSpinnerFrameForRole("handoff", details.id, Date.now(), MOTION.frame.channel) || "⎿";
   if (expanded) {
     const resultLines = details.resultPreview.split("\n").slice(0, 30);
     line += resultLines.map((resultLine, index) =>

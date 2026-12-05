@@ -16,6 +16,7 @@ import {
 } from "./agent-format.js";
 import type { AgentActivity } from "./agent-ui-types.js";
 import { getAgentSpinnerFrame } from "./animation.js";
+import { frameIndexAt, MOTION, settleLevel } from "./motion.js";
 import { activeTheme, fastTruncate, type Theme } from "./theme.js";
 
 const MAX_WIDGET_LINES = 12;
@@ -92,7 +93,7 @@ function renderActivityHeatmap(
     return blocks[3];
   }).join("");
 
-  const liveGlyph = getAgentSpinnerFrame("widget-heat", Math.floor(now / 120), "header");
+  const liveGlyph = getAgentSpinnerFrame("widget-heat", frameIndexAt(0, now, MOTION.frame.channel), "header");
   return fastTruncate(
     `${theme.fg("dim", "heat:")} ${heatBar}  ${theme.fg("accent", `${liveGlyph} ${activeCount} active`)}`,
     availableWidth,
@@ -108,7 +109,10 @@ function renderFinishedLine(agent: AgentRecord, activity: AgentActivity | undefi
   let icon: string;
   let statusText: string;
   if (agent.status === "completed") {
-    icon = theme.fg("success", "✓");
+    // A finished agent blooms on completion and settles to dim: the shared
+    // spring drives the crossover, so the emphasis decays instead of snapping.
+    const cooled = settleLevel(Date.now() - (agent.completedAt ?? Date.now())) >= 0.5;
+    icon = theme.fg(cooled ? "dim" : "success", "✓");
     statusText = "";
   } else if (agent.status === "steered") {
     icon = theme.fg("warning", "✓");

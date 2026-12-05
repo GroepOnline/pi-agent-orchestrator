@@ -356,7 +356,7 @@ describe("AgentWidget — adaptive refresh interval", () => {
   });
 
   it("switches to idle interval when all agents are finished", () => {
-    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() })]);
+    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() - 2_000 })]);
     widget.ensureTimer();
     widget.update(); // triggers snapshot change → adaptive interval
 
@@ -366,14 +366,14 @@ describe("AgentWidget — adaptive refresh interval", () => {
 
   it("transitions from idle to active when new running agent appears", () => {
     // Start with completed agents
-    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() })]);
+    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() - 2_000 })]);
     widget.ensureTimer();
     widget.update();
     expect(widget.currentIntervalMs).toBe(1000);
 
     // Add a running agent → snapshot changes → re-evaluate interval
     manager.setAgents([
-      mockRecord({ status: "completed", completedAt: Date.now() }),
+      mockRecord({ status: "completed", completedAt: Date.now() - 2_000 }),
       mockRecord({ status: "running" }),
     ]);
     widget.update();
@@ -388,7 +388,7 @@ describe("AgentWidget — adaptive refresh interval", () => {
     expect(widget.currentIntervalMs).toBe(160);
 
     // Add completed, remove running
-    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() })]);
+    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() - 2_000 })]);
     widget.update();
     expect(widget.currentIntervalMs).toBe(1000);
   });

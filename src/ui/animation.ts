@@ -1,8 +1,9 @@
 import type { AnimationStyle } from "../agent-registry.js";
 import { logger } from "../logger.js";
+import { frameIndexAt, getMotionClock, MOTION } from "./motion.js";
 
-/** Default cadence for terminal animation frames. */
-export const ANIMATION_INTERVAL = 80;
+/** Default cadence for terminal animation frames (see `MOTION.frame.primary`). */
+export const ANIMATION_INTERVAL: number = MOTION.frame.primary;
 
 /**
  * Spinner catalogue. Dashboard-safe styles use single-cell glyphs so cards and
@@ -357,9 +358,13 @@ export interface SpinnerOptions {
   colorizer?: (text: string) => string;
 }
 
+let spinnerEngineCount = 0;
+
 export class SpinnerEngine {
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private release: (() => void) | undefined;
+  private readonly leaseKey: string;
   private currentFrameIndex = 0;
+  private anchor: number | undefined;
   private isTerminated = false;
 
   public frames: string[];
@@ -375,6 +380,7 @@ export class SpinnerEngine {
     this.prefix = options.prefix ?? "";
     this.suffix = options.suffix ?? "";
     this.colorizer = options.colorizer;
+    this.leaseKey = `spinner-engine:${++spinnerEngineCount}`;
   }
 
   public getFrame(): string {
@@ -391,15 +397,23 @@ export class SpinnerEngine {
   public start(
     terminalMode = typeof process !== "undefined" && process.stdout?.write !== undefined,
   ): this {
-    if (this.timer) return this;
+    // A release whose lease was dropped by the clock (a throwing frame
+    // callback) is stale — fall through and lease again instead of trusting
+    // the dead handle.
+    if (this.release && getMotionClock().has(this.leaseKey)) return this;
     this.isTerminated = false;
 
     if (terminalMode) process.stdout.write("\x1B[?25l");
 
-    this.timer = setInterval(() => {
-      this.currentFrameIndex++;
+    // Leased from the shared clock: one process-wide timer, no owned interval.
+    // The frame index is time-derived, so a late tick lands on the glyph that
+    // is current for the clock's `now` instead of replaying missed frames.
+    this.anchor = undefined;
+    this.release = getMotionClock().lease(this.leaseKey, this.interval, (frame) => {
+      this.anchor ??= frame.now;
+      this.currentFrameIndex = frameIndexAt(this.anchor, frame.now, this.interval);
       if (terminalMode && !this.isTerminated) process.stdout.write(`\r${this.toString()}`);
-    }, this.interval);
+    });
 
     return this;
   }
@@ -408,9 +422,9 @@ export class SpinnerEngine {
     finalMessage?: string,
     terminalMode = typeof process !== "undefined" && process.stdout?.write !== undefined,
   ): void {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
+    if (this.release) {
+      this.release();
+      this.release = undefined;
     }
     this.isTerminated = true;
 
@@ -422,7 +436,12 @@ export class SpinnerEngine {
   public update(options: SpinnerOptions): void {
     if (options.style) this.frames = copyFrames(options.style);
     if (options.customFrames?.length) this.frames = [...options.customFrames];
-    if (options.interval !== undefined) this.interval = Math.max(1, options.interval);
+    if (options.interval !== undefined) {
+      this.interval = Math.max(1, options.interval);
+      // Keep the live lease cadence in sync so the repaint pacing cannot
+      // diverge from the glyph stepping rate.
+      if (this.release) getMotionClock().setCadence(this.leaseKey, this.interval);
+    }
     if (options.prefix !== undefined) this.prefix = options.prefix;
     if (options.suffix !== undefined) this.suffix = options.suffix;
     if (options.colorizer !== undefined) this.colorizer = options.colorizer;
@@ -460,13 +479,19 @@ export function runShowcase(): void {
   });
 
   engine.start();
-  const rotation = setInterval(() => {
+  const cancelRotation = getMotionClock().lease("spinner-showcase:rotation", MOTION.duration.showcase, () => {
     styleIndex = (styleIndex + 1) % styles.length;
     engine.update({ style: styles[styleIndex] });
-  }, 2500);
+  });
+
+  // The motion clock unrefs its timers so a leaked lease never holds the
+  // process open; a standalone showcase needs one referenced handle of its
+  // own or Node exits immediately.
+  const keepAlive = setInterval(() => {}, 60_000);
 
   process.once("SIGINT", () => {
-    clearInterval(rotation);
+    clearInterval(keepAlive);
+    cancelRotation();
     engine.stop("Spinner showcase stopped.", true);
   });
 }

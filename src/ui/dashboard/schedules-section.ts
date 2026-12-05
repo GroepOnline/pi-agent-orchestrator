@@ -1,5 +1,6 @@
 import type { SubagentScheduler } from "../../schedule.js";
 import { getTimeSpinnerFrameForRole } from "../animation.js";
+import { MOTION } from "../motion.js";
 import type { BoxChars, DashboardTheme } from "../theme.js";
 import { fastTruncate, framedRow, padVisible } from "../theme.js";
 import { renderSectionTitle } from "./section-title.js";
@@ -15,7 +16,7 @@ function formatScheduleRows(
   const lines: string[] = [];
   for (const job of jobs) {
     const next = scheduler.getNextRun(job.id);
-    const motion = job.enabled ? getTimeSpinnerFrameForRole("scheduler", job.id, Date.now(), 180) : "";
+    const motion = job.enabled ? getTimeSpinnerFrameForRole("scheduler", job.id, Date.now(), MOTION.frame.channel) : "";
     const enabled = job.enabled
       ? `${theme.success}${motion || "●"} enabled${theme.reset}`
       : `${theme.error}○ disabled${theme.reset}`;
@@ -65,7 +66,7 @@ export function renderSchedulesSection(
   if (!scheduler.isActive()) return [];
 
   const jobCount = scheduler.list().length;
-  const sectionMotion = getTimeSpinnerFrameForRole("scheduler", "schedule-section", Date.now(), 180);
+  const sectionMotion = getTimeSpinnerFrameForRole("scheduler", "schedule-section", Date.now(), MOTION.frame.channel);
   const lines = [
     "",
     renderSectionTitle(
