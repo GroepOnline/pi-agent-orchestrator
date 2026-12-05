@@ -178,12 +178,19 @@ export class AgentDashboard implements Component {
   }
 
   /**
-   * Time-derived glyph frame, sampled at the paint budget so each paced
-   * repaint advances exactly one glyph — sampling faster would skip whole
-   * cycles (four-frame styles would freeze on one glyph).
+   * Time-derived glyph frame, sampled at the cadence paints actually land
+   * (smallest tick multiple ≥ the paint budget) so each paced repaint
+   * advances exactly one glyph — sampling faster would skip whole cycles
+   * (four-frame styles would freeze on one glyph).
    */
   private currentFrame(now = Date.now()): number {
-    return frameIndexAt(this.motionAnchor, now, MOTION.budget.dashboardPaint);
+    // Paints land only on tick boundaries, at most once per paint budget: the
+    // real gap is the smallest tick multiple ≥ the budget. Sampling at that
+    // period keeps "one glyph per paint" — sampling at the raw budget
+    // under-samples under slower ticks and skips glyph frames.
+    const tickMs = Math.max(1, this.tick.currentIntervalMs);
+    const paintMs = Math.ceil(MOTION.budget.dashboardPaint / tickMs) * tickMs;
+    return frameIndexAt(this.motionAnchor, now, paintMs);
   }
 
   // ════════════════════════════════════════════════════════════════

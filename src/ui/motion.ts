@@ -55,10 +55,11 @@ export const MOTION = {
     /** Hard cap on render requests (~60 fps). */
     microtaskGap: 16,
     /**
-     * Minimum gap between motion-only repaints while work is active. Glyph
-     * frames are sampled at this same period, so each paint advances exactly
-     * one glyph: too long and the spinner reads as stepping, too short and
-     * short-cycle styles alias to a single frozen frame.
+     * Minimum gap between motion-only repaints while work is active. Surfaces
+     * sample glyph frames at the cadence paints actually land — the smallest
+     * tick multiple ≥ this gap — so each paint advances exactly one glyph:
+     * too long and the spinner reads as stepping, too short and short-cycle
+     * styles alias to a single frozen frame.
      */
     dashboardPaint: 160,
     /** Minimum gap between motion-only repaints in the compact widget. */
