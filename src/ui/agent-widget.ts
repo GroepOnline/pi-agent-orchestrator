@@ -43,7 +43,7 @@ export class AgentWidget {
   private uiCtx: UICtx | undefined;
   /** Wall-clock anchor for time-based motion phase (never a frame counter). */
   private readonly motionAnchor = Date.now();
-  /** Last time-derived frame index — cache key for the widget line cache. */
+  /** Time-derived spinner frame index sampled at the paint cadence, passed to renderAgentWidget. */
   private widgetFrame = 0;
   /** Minimum gap between motion-only repaints. */
   private readonly paintPacer = new FramePacer(MOTION.budget.widgetPaint);
@@ -331,6 +331,8 @@ private renderWidget(tui: TUI, theme: Theme): string[] {
     let runningCount = 0;
     let queuedCount = 0;
     let hasFinished = false;
+    let hasSettling = false;
+    const updateNow = Date.now();
     for (let i = 0; i < allAgents.length; i++) {
       const a = allAgents[i];
       // Hash: agent ID + status
@@ -351,7 +353,10 @@ private renderWidget(tui: TUI, theme: Theme): string[] {
       // Categorize
       if (a.status === "running") runningCount++;
       else if (a.status === "queued") queuedCount++;
-      else if (a.completedAt && this.shouldShowFinished(a.id, a.status)) hasFinished = true;
+      else if (a.completedAt && this.shouldShowFinished(a.id, a.status)) {
+        hasFinished = true;
+        if (updateNow - a.completedAt < MOTION.budget.settle) hasSettling = true;
+      }
     }
     const snapshotHash = hash | 0;
 
@@ -359,17 +364,19 @@ private renderWidget(tui: TUI, theme: Theme): string[] {
     if (snapshotChanged) {
       this.agentSnapshotHash = snapshotHash;
       this.dirty = true;
-      // Adapt refresh interval based on agent activity level.
-      const hasRunning = runningCount > 0 || queuedCount > 0;
-      const targetInterval = resolveCadence("widget", {
-        agentCount: allAgents.length,
-        hasActive: hasRunning,
-      });
-      if (this.tick.currentIntervalMs !== targetInterval) {
-        this.tick.reschedule(targetInterval);
-      }
     }
     const hasActive = runningCount > 0 || queuedCount > 0;
+
+    // Adapt refresh interval on every update — a settling agent holds the
+    // active cadence until its success → dim crossover has painted, then the
+    // tick drops back to idle.
+    const targetInterval = resolveCadence("widget", {
+      agentCount: allAgents.length,
+      hasActive: hasActive || hasSettling,
+    });
+    if (this.tick.currentIntervalMs !== targetInterval) {
+      this.tick.reschedule(targetInterval);
+    }
 
     // Clean up stale finishedTurnAge entries for removed agents (runs every update, not just when idle).
     const agentIds = new Set<string>();
@@ -416,12 +423,16 @@ private renderWidget(tui: TUI, theme: Theme): string[] {
       this.lastFooterSlot = footerConfig.slot;
     }
 
-    // Motion phase follows the clock, not the number of ticks that fired.
-    this.widgetFrame = frameIndexAt(this.motionAnchor, Date.now(), MOTION.frame.primary);
+    // Sample the frame at the repaint period so each motion repaint advances
+    // exactly one glyph — sampling faster than the paint budget would skip
+    // whole cycles (four-frame styles would freeze on one glyph).
+    this.widgetFrame = frameIndexAt(this.motionAnchor, updateNow, MOTION.budget.widgetPaint);
 
     // Repaint motion on a bounded time budget: visibly responsive while
-    // avoiding a full widget redraw on every timer callback over SSH.
-    if (!this.dirty && hasActive && this.paintPacer.due(Date.now())) {
+    // avoiding a full widget redraw on every timer callback over SSH. A
+    // finished agent still inside its settle window gets the same repaints so
+    // the success → dim crossover actually paints before the widget goes quiet.
+    if (!this.dirty && (hasActive || hasSettling) && this.paintPacer.due(updateNow)) {
       this.dirty = true;
     }
 

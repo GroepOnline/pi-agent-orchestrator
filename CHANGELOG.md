@@ -15,10 +15,11 @@
 - `AdaptiveTick` and `SpinnerEngine` now lease frames from the shared clock
   instead of owning `setTimeout`/`setInterval` loops; dashboard, compact widget,
   AGENT TOP strip and the foreground spinner run on one timer that stops when
-  nothing is animating. The spinner showcase rotation leases the clock too.
+  the last lease is released. The spinner showcase rotation leases the clock too.
 - Animation phase is derived from wall-clock time (`frameIndexAt`) rather than a
-  per-component frame counter, so repaint jitter slows motion instead of jumping
-  or skipping it, and two renders at the same timestamp are identical.
+  per-component frame counter, so repaint jitter lands on the glyph current for
+  the timestamp — it skips intermediate frames instead of replaying them — and
+  two renders at the same timestamp are identical.
 - Progress bars and capacity meters fill in eighth blocks (`▏▎▍▌▋▊▉█`) so
   progress advances within a cell and keeps a fixed width.
 - Finished rows settle from success to dim on a spring; the running card's

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRecord } from "../src/types.js";
 import type { AgentActivity } from "../src/ui/agent-ui-types.js";
 import { renderAgentWidget } from "../src/ui/agent-widget-renderer.js";
@@ -91,44 +91,67 @@ function dashboardState(agents: AgentRecord[]): DashboardRenderState {
 }
 
 describe("motion continuity", () => {
+  // Renderers read Date.now() for elapsed time and settle levels; pin it so
+  // "same instant" and frame-diff assertions do not depend on wall time.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(ANCHOR);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("keeps widget geometry fixed while an agent runs", () => {
-    const agents = [record(), record({ id: "bravo", type: "Plan" })];
-    const shapes = new Set<string>();
-    const frames = new Set<string>();
+    for (const columns of [60, 80, 100, 140]) {
+      const agents = [record(), record({ id: "bravo", type: "Plan" })];
+      const shapes = new Set<string>();
+      const frames = new Set<string>();
 
-    for (let tick = 0; tick < 25; tick++) {
-      const frame = frameIndexAt(ANCHOR, ANCHOR + tick * MOTION.frame.primary);
-      const lines = renderWidgetFrame(frame, agents);
-      shapes.add(lines.map((line) => visibleWidth(line)).join(","));
-      frames.add(lines.join("\n"));
+      for (let tick = 0; tick < 25; tick++) {
+        const frame = frameIndexAt(ANCHOR, ANCHOR + tick * MOTION.frame.primary);
+        const lines = renderWidgetFrame(frame, agents, columns);
+        shapes.add(lines.map((line) => visibleWidth(line)).join(","));
+        frames.add(lines.join("\n"));
+      }
+
+      // One row height, one column width: the widget never reflows while moving.
+      expect(shapes.size).toBe(1);
+      // Motion is real: the glyphs advance across frames.
+      expect(frames.size).toBeGreaterThan(1);
     }
+  });
 
-    // One row height, one column width: the widget never reflows while moving.
-    expect(shapes.size).toBe(1);
-    // Motion is real: the glyphs advance across frames.
-    expect(frames.size).toBeGreaterThan(1);
+  it("advances exactly one glyph per widget repaint period", () => {
+    // The widget samples its frame at the paint budget: a slower sampling
+    // would skip whole cycles (four-frame styles freeze on one glyph).
+    const indices = [0, 1, 2, 3, 4].map((step) =>
+      frameIndexAt(ANCHOR, ANCHOR + step * MOTION.budget.widgetPaint, MOTION.budget.widgetPaint),
+    );
+    expect(indices).toEqual([0, 1, 2, 3, 4]);
   });
 
   it("bounds how much changes between consecutive frames", () => {
-    const agents = [record(), record({ id: "bravo", type: "Plan" })];
-    let previous = renderWidgetFrame(frameIndexAt(ANCHOR, ANCHOR), agents).join("\n");
+    for (const columns of [60, 80, 100, 140]) {
+      const agents = [record(), record({ id: "bravo", type: "Plan" })];
+      let previous = renderWidgetFrame(frameIndexAt(ANCHOR, ANCHOR), agents, columns).join("\n");
 
-    for (let tick = 1; tick < 40; tick++) {
-      const frame = frameIndexAt(ANCHOR, ANCHOR + tick * MOTION.frame.primary);
-      const current = renderWidgetFrame(frame, agents).join("\n");
-      // Only single-cell motion glyphs change per frame (agent spinner, the
-      // breathing activity gutter, the heat accent) — never reflowed content.
-      expect(differingCells(previous, current)).toBeLessThanOrEqual(agents.length * 3);
-      // No cascade: a row that changes changes by a cell or two, never by a
-      // reflowed layout.
-      const before = previous.split("\n");
-      const after = current.split("\n");
-      for (let index = 0; index < before.length; index++) {
-        if (before[index] !== after[index]) {
-          expect(differingCells(before[index] ?? "", after[index] ?? "")).toBeLessThanOrEqual(2);
+      for (let tick = 1; tick < 40; tick++) {
+        const frame = frameIndexAt(ANCHOR, ANCHOR + tick * MOTION.frame.primary);
+        const current = renderWidgetFrame(frame, agents, columns).join("\n");
+        // Only single-cell motion glyphs change per frame (agent spinner, the
+        // breathing activity gutter, the heat accent) — never reflowed content.
+        expect(differingCells(previous, current)).toBeLessThanOrEqual(agents.length * 3);
+        // No cascade: a row that changes changes by a cell or two, never by a
+        // reflowed layout.
+        const before = previous.split("\n");
+        const after = current.split("\n");
+        for (let index = 0; index < before.length; index++) {
+          if (before[index] !== after[index]) {
+            expect(differingCells(before[index] ?? "", after[index] ?? "")).toBeLessThanOrEqual(2);
+          }
         }
+        previous = current;
       }
-      previous = current;
     }
   });
 

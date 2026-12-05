@@ -18,15 +18,20 @@ vi.mock("../src/logger.js", () => ({
 function harness() {
   let now = 0;
   let pending: { at: number; id: object; cb: () => void } | null = null;
+  const liveTimers = new Set<object>();
+  let maxLiveTimers = 0;
 
   const clock = new MotionClock({
     now: () => now,
     setTimer: (cb, delayMs) => {
       const id = {};
       pending = { at: now + delayMs, id, cb };
+      liveTimers.add(id);
+      maxLiveTimers = Math.max(maxLiveTimers, liveTimers.size);
       return id as unknown as ReturnType<typeof setTimeout>;
     },
     clearTimer: (handle) => {
+      liveTimers.delete(handle as unknown as object);
       if (pending && pending.id === (handle as unknown as object)) pending = null;
     },
   });
@@ -35,12 +40,15 @@ function harness() {
     clock,
     now: () => now,
     hasTimer: () => pending !== null,
+    liveTimerCount: () => liveTimers.size,
+    maxLiveTimerCount: () => maxLiveTimers,
     /** Advance virtual time, firing every due frame on the way. */
     advance: (ms: number) => {
       const target = now + ms;
       while (pending && pending.at <= target) {
         const step = pending;
         pending = null;
+        liveTimers.delete(step.id);
         now = step.at;
         step.cb();
       }
@@ -68,6 +76,10 @@ describe("MotionClock", () => {
     h.advance(MOTION.cadence.active - MOTION.frame.primary);
     expect(slow).toEqual([MOTION.cadence.active]);
     expect(fast.length).toBeGreaterThan(1);
+
+    // Re-arming clears the old timer first — a second outstanding timer would
+    // mean a leaked handle, not a shared clock.
+    expect(h.maxLiveTimerCount()).toBe(1);
   });
 
   it("stops its timer when the last lease is released", () => {
@@ -99,6 +111,89 @@ describe("MotionClock", () => {
 
     expect(h.clock.size).toBe(0);
     expect(h.hasTimer()).toBe(false);
+  });
+
+  it("drops a lease whose consumer is dead before the first frame", () => {
+    const h = harness();
+    let fired = false;
+    h.clock.lease("stillborn", MOTION.frame.primary, () => {
+      fired = true;
+    }, { isAlive: () => false });
+
+    h.advance(MOTION.frame.primary * 2);
+
+    expect(fired).toBe(false);
+    expect(h.clock.size).toBe(0);
+    expect(h.hasTimer()).toBe(false);
+  });
+
+  it("drops a lease whose isAlive throws instead of killing the pump", () => {
+    const h = harness();
+    const healthy: number[] = [];
+    h.clock.lease("sick", MOTION.frame.primary, () => {}, {
+      isAlive: () => {
+        throw new Error("liveness probe failed");
+      },
+    });
+    h.clock.lease("healthy", MOTION.frame.primary, ({ now }) => healthy.push(now));
+
+    h.advance(MOTION.frame.primary);
+
+    expect(healthy).toEqual([MOTION.frame.primary]);
+    expect(h.clock.has("sick")).toBe(false);
+    expect(h.clock.has("healthy")).toBe(true);
+  });
+
+  it("does not release a re-leased key when an older owner calls release", () => {
+    const h = harness();
+    const first = h.clock.lease("shared", MOTION.frame.primary, () => {});
+    const secondFrames: number[] = [];
+    h.clock.lease("shared", MOTION.frame.primary, ({ now }) => secondFrames.push(now));
+
+    first();
+    expect(h.clock.has("shared")).toBe(true);
+
+    h.advance(MOTION.frame.primary);
+    expect(secondFrames).toEqual([MOTION.frame.primary]);
+  });
+
+  it("skips a collected lease that was cancelled and re-leased during the same frame", () => {
+    const h = harness();
+    const bFrames: number[] = [];
+    let once = true;
+    h.clock.lease("a", 50, () => {
+      if (!once) return;
+      once = false;
+      h.clock.cancel("b");
+      h.clock.lease("b", 200, ({ now }) => bFrames.push(now));
+    });
+    h.clock.lease("b", 50, ({ now }) => bFrames.push(now));
+
+    h.advance(50);
+    // B was collected as due, but A cancelled and re-leased it: the stale
+    // entry must not fire, and the new lease keeps its own deadline.
+    expect(bFrames).toEqual([]);
+
+    h.advance(200);
+    expect(bFrames).toEqual([250]);
+  });
+
+  it("honours a cadence change another callback made to a collected lease", () => {
+    const h = harness();
+    const bFrames: number[] = [];
+    let once = true;
+    h.clock.lease("a", 50, () => {
+      if (!once) return;
+      once = false;
+      h.clock.setCadence("b", 200);
+    });
+    h.clock.lease("b", 50, ({ now }) => bFrames.push(now));
+
+    h.advance(50);
+    expect(bFrames).toEqual([]);
+
+    h.advance(200);
+    expect(bFrames).toEqual([250]);
   });
 
   it("applies a cadence change made during a frame to the next period", () => {

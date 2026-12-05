@@ -74,6 +74,15 @@ export class RenderScheduler {
     if (this.disposed || this.isClosed?.()) return;
 
     this.onRequest?.();
+    this.dispatch();
+  }
+
+  /**
+   * The rate-limit gate, shared by `request()` and the coalesce timer. Kept
+   * private so a deferred render is not counted again by `onRequest`.
+   */
+  private dispatch(): void {
+    if (this.disposed || this.isClosed?.()) return;
 
     const now = this.nowFn();
     const elapsed = now - this.lastRenderTime;
@@ -82,8 +91,9 @@ export class RenderScheduler {
       if (!this.coalesceTimer && !this.renderPending) {
         this.coalesceTimer = setTimeout(() => {
           this.coalesceTimer = null;
-          this.lastRenderTime = 0; // force the next request through
-          this.request();
+          // Re-enter the gate, not a forced render: a render that already ran
+          // after this timer was armed defers the trailing one further.
+          this.dispatch();
         }, this.minGapMs - elapsed);
       }
       return;

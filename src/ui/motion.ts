@@ -9,8 +9,9 @@
  *    the process runs exactly one animation timer no matter how many widgets
  *    are mounted.
  * 2. Time-based phase. Every frame index is derived from elapsed wall-clock
- *    time against an anchor, so jittery or slow repaints slow motion down
- *    instead of jumping it, and two renders at the same timestamp are equal.
+ *    time against an anchor, so a late repaint lands on the glyph current for
+ *    the timestamp — it skips intermediate frames rather than replaying or
+ *    lagging behind — and two renders at the same timestamp are equal.
  * 3. Named tokens. Renderers pick a token (`MOTION.frame.primary`,
  *    `MOTION.cadence.active`) instead of scattering magic millisecond values.
  * 4. Idle costs nothing. With no live leases the clock tears its timer down.
@@ -365,22 +366,25 @@ export class MotionClock {
     options: MotionLeaseOptions = {},
   ): () => void {
     const safeCadence = Math.max(1, Math.floor(cadenceMs));
-    const existing = this.leases.get(key);
-    if (existing) {
-      existing.cadenceMs = safeCadence;
-      existing.onFrame = onFrame;
-      existing.isAlive = options.isAlive;
-      existing.nextDue = this.nowFn() + safeCadence;
-    } else {
-      this.leases.set(key, {
-        cadenceMs: safeCadence,
-        onFrame,
-        isAlive: options.isAlive,
-        nextDue: this.nowFn() + safeCadence,
-      });
-    }
+    // Always a fresh entry: the release below is bound to this object, so a
+    // stale release after a re-lease cannot cancel the new owner's lease.
+    // Replacing the entry (rather than mutating it) keeps that identity tight;
+    // Map keeps the key's original iteration position.
+    const entry: MotionLease = {
+      cadenceMs: safeCadence,
+      onFrame,
+      isAlive: options.isAlive,
+      nextDue: this.nowFn() + safeCadence,
+    };
+    this.leases.set(key, entry);
     this.arm();
-    return () => this.cancel(key);
+    // Bound to this lease entry: if the key is re-leased by a new owner, a
+    // stale release must not cancel the new owner's lease.
+    return () => {
+      if (this.leases.get(key) !== entry) return;
+      this.leases.delete(key);
+      this.arm();
+    };
   }
 
   /** Change a live lease's cadence (restarting its period from now). */
@@ -452,6 +456,15 @@ export class MotionClock {
     }, delay);
   }
 
+  /** A throwing `isAlive` kills the lease, never the pump. */
+  private leaseAlive(lease: MotionLease): boolean {
+    try {
+      return !lease.isAlive || lease.isAlive();
+    } catch {
+      return false;
+    }
+  }
+
   private pump(): void {
     const now = this.nowFn();
     this.tick++;
@@ -459,7 +472,7 @@ export class MotionClock {
     const due: MotionLease[] = [];
     const dueKeys: string[] = [];
     for (const [key, lease] of this.leases) {
-      if (lease.isAlive && !lease.isAlive()) {
+      if (!this.leaseAlive(lease)) {
         this.leases.delete(key);
         continue;
       }
@@ -472,7 +485,10 @@ export class MotionClock {
     for (let i = 0; i < due.length; i++) {
       const key = dueKeys[i];
       const lease = due[i];
-      if (!this.leases.has(key)) continue;
+      // A callback earlier in this batch may have cancelled, re-leased or
+      // rescheduled this key — re-check identity and deadline before firing.
+      if (this.leases.get(key) !== lease) continue;
+      if (lease.nextDue > now) continue;
       lease.nextDue = now + lease.cadenceMs;
       try {
         lease.onFrame({ now, tick: this.tick });
@@ -485,7 +501,9 @@ export class MotionClock {
         this.leases.delete(key);
         continue;
       }
-      if (lease.isAlive && !lease.isAlive()) this.leases.delete(key);
+      if (this.leases.get(key) === lease && !this.leaseAlive(lease)) {
+        this.leases.delete(key);
+      }
     }
 
     this.arm();

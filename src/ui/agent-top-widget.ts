@@ -123,12 +123,11 @@ export class AgentTopWidget {
   update(): void {
     if (this.closed || !this.uiCtx) return;
 
-    // Keep the idle tick alive while UI is bound so toggles / new agents are
-    // observed without a cross-layer refresh handler in agent-registry.
-    this.tick.setIntervalMs(MOTION.cadence.widgetIdle);
-    this.tick.ensure();
-
     if (!isShowAgentTopWidget()) {
+      // Keep the idle tick alive while UI is bound so toggles are observed
+      // without a cross-layer refresh handler in agent-registry.
+      this.tick.setIntervalMs(MOTION.cadence.widgetIdle);
+      this.tick.ensure();
       this.clearWidget();
       return;
     }
@@ -142,12 +141,19 @@ export class AgentTopWidget {
       if (!ids.has(id)) this.finishedTurnAge.delete(id);
     }
 
+    // One cadence decision per update — setting the interval twice per call
+    // would re-arm the lease twice and starve the tick.
+    this.tick.setIntervalMs(
+      agents.length === 0
+        ? MOTION.cadence.widgetIdle
+        : resolveCadence("widget", { agentCount: allAgents.length, hasActive }),
+    );
+    this.tick.ensure();
+
     if (agents.length === 0) {
       this.clearWidget();
       return;
     }
-
-    this.tick.setIntervalMs(resolveCadence("widget", { agentCount: allAgents.length, hasActive }));
 
     const nextHash = buildSnapshotHash(agents);
     if (nextHash !== this.snapshotHash) {

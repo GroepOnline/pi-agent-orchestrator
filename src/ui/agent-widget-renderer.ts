@@ -111,7 +111,7 @@ function renderFinishedLine(agent: AgentRecord, activity: AgentActivity | undefi
   if (agent.status === "completed") {
     // A finished agent blooms on completion and settles to dim: the shared
     // spring drives the crossover, so the emphasis decays instead of snapping.
-    const cooled = settleLevel(Date.now() - (agent.completedAt ?? Date.now())) < 0.5;
+    const cooled = settleLevel(Date.now() - (agent.completedAt ?? Date.now())) >= 0.5;
     icon = theme.fg(cooled ? "dim" : "success", "✓");
     statusText = "";
   } else if (agent.status === "steered") {

@@ -1,6 +1,6 @@
 import type { AnimationStyle } from "../agent-registry.js";
 import { logger } from "../logger.js";
-import { getMotionClock, MOTION } from "./motion.js";
+import { frameIndexAt, getMotionClock, MOTION } from "./motion.js";
 
 /** Default cadence for terminal animation frames (see `MOTION.frame.primary`). */
 export const ANIMATION_INTERVAL: number = MOTION.frame.primary;
@@ -364,6 +364,7 @@ export class SpinnerEngine {
   private release: (() => void) | undefined;
   private readonly leaseKey: string;
   private currentFrameIndex = 0;
+  private anchor: number | undefined;
   private isTerminated = false;
 
   public frames: string[];
@@ -402,8 +403,12 @@ export class SpinnerEngine {
     if (terminalMode) process.stdout.write("\x1B[?25l");
 
     // Leased from the shared clock: one process-wide timer, no owned interval.
-    this.release = getMotionClock().lease(this.leaseKey, this.interval, () => {
-      this.currentFrameIndex++;
+    // The frame index is time-derived, so a late tick lands on the glyph that
+    // is current for the clock's `now` instead of replaying missed frames.
+    this.anchor = undefined;
+    this.release = getMotionClock().lease(this.leaseKey, this.interval, (frame) => {
+      this.anchor ??= frame.now;
+      this.currentFrameIndex = frameIndexAt(this.anchor, frame.now, this.interval);
       if (terminalMode && !this.isTerminated) process.stdout.write(`\r${this.toString()}`);
     });
 
@@ -471,7 +476,13 @@ export function runShowcase(): void {
     engine.update({ style: styles[styleIndex] });
   });
 
+  // The motion clock unrefs its timers so a leaked lease never holds the
+  // process open; a standalone showcase needs one referenced handle of its
+  // own or Node exits immediately.
+  const keepAlive = setInterval(() => {}, 60_000);
+
   process.once("SIGINT", () => {
+    clearInterval(keepAlive);
     cancelRotation();
     engine.stop("Spinner showcase stopped.", true);
   });

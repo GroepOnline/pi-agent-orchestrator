@@ -11,14 +11,14 @@ The motion *profile* catalogue (which glyph pack an agent family gets) lives in
 The dashboard used to animate by counting ticks: `spinnerFrame++` on every
 timer callback, `frame % 3 === 0` to decide whether to repaint, and a hand-rolled
 `setInterval` per surface. That made motion speed depend on repaint cadence
-(a 750 ms idle poll animated six times slower than a 100 ms turbo poll), let
+(a 750 ms idle poll animated 7.5 times slower than a 100 ms turbo poll), let
 three widgets keep three timers, and made a slow frame *skip* animation
-entirely. The motion layer replaces all of that with four guarantees.
+entirely. The motion layer replaces all of that with five guarantees.
 
 | Guarantee | Mechanism |
 | --- | --- |
 | **One clock** | `getMotionClock()` owns the process's only animation timer. Components lease a cadence and release it on dispose. |
-| **Time-based phase** | `frameIndexAt(anchor, now, frameMs)` derives the glyph from the wall clock, so jitter slows motion instead of jumping it. |
+| **Time-based phase** | `frameIndexAt(anchor, now, frameMs)` derives the glyph from the wall clock, so a late repaint lands on the current glyph — it skips intermediate frames instead of replaying them. |
 | **Named tokens** | `MOTION` holds every cadence, duration, budget and amplitude. Renderers pick a token, never a number. |
 | **Sub-cell fidelity** | Meters and progress bars fill in eighth blocks (`▏▎▍▌▋▊▉█`) instead of stepping one whole cell. |
 | **Idle costs nothing** | With no live leases the clock clears its timer. A static fleet produces zero motion frames. |
@@ -55,7 +55,7 @@ the foreground spinner share a single timer.
 ## Cadence policy
 
 `resolveCadence(role, { agentCount, hasActive, idleMs })` is the only place a
-frame rate is chosen:
+dashboard/widget refresh cadence is chosen:
 
 | Condition | Dashboard | Widget |
 | --- | --- | --- |
@@ -81,8 +81,9 @@ become a 10 fps full redraw.
 | `flashLevel(elapsed, lifetime, fade)` | 1 while fresh → 0 at the end of a status flash. |
 | `FramePacer.due(now)` | At most one motion repaint per period. |
 
-All of them are pure and deterministic: no `Math.random()`, no ambient state, so
-tests pin frames by passing a timestamp.
+The math and phase helpers are pure; `FramePacer` is deterministic from its
+recorded paint history. None use `Math.random()`, so tests pin time-dependent
+behavior by passing timestamps.
 
 ## Where motion is consumed
 
@@ -94,7 +95,7 @@ tests pin frames by passing a timestamp.
   same phase as the spinner.
 - **Status messages** — `flashLevel` fades the footer flash; the fade repaints on
   a short-lived clock lease that releases itself when the message expires.
-- **Meters** — `subCellFill` / `renderProgressBar` / `renderSubCellMeter` fill in
+- **Meters** — `subCellFill` / `renderProgressBar` fill in
   eighth blocks at a fixed width, so progress reads as continuous and never
   resizes the row.
 
@@ -114,6 +115,6 @@ tests pin frames by passing a timestamp.
 asserts a single timer for many leases, cadence adaptation, dead-lease reaping,
 and monotone frame advance under jitter. `test/motion-easing.test.ts` covers the
 curve laws. `test/motion-continuity.test.ts` renders real dashboard and widget
-frames over a virtual clock and asserts bounded per-frame deltas, fixed geometry,
+frames at fixed timestamps and asserts bounded per-frame deltas, fixed geometry,
 determinism for a given instant, and **zero** visual frames when everything is
 finished.

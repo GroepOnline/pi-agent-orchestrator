@@ -31,25 +31,6 @@ export function subCellFill(value: number, max: number, width: number): SubCellF
 }
 
 /**
- * Render a sub-cell meter as plain glyphs (no colour), always exactly `width`
- * terminal cells wide.
- */
-export function renderSubCellMeter(
-  value: number,
-  max: number,
-  width: number,
-  glyphs: { fill?: string; empty?: string } = {},
-): string {
-  if (max <= 0 || width <= 0) return "";
-  const fillGlyph = glyphs.fill ?? BLOCK_FULL;
-  const emptyGlyph = glyphs.empty ?? BLOCK_LIGHT;
-  const { full, partial } = subCellFill(value, max, width);
-  const partialGlyph = partial > 0 ? (PARTIAL_BLOCKS[partial] ?? "") : "";
-  const filledWidth = full + (partialGlyph ? 1 : 0);
-  return `${fillGlyph.repeat(full)}${partialGlyph}${emptyGlyph.repeat(Math.max(0, width - filledWidth))}`;
-}
-
-/**
  * Render a Unicode eighth-block progress bar.
  * Color-coded: green < 70%, gold 70-85%, red > 85%.
  */
@@ -71,7 +52,7 @@ export function renderProgressBar(
 
 /**
  * Render a compact turn progress with bar.
- * Example output: ⟳5≤10 ████▍░░░
+ * Example output: ⟳6≤10 ████▊░░░
  */
 export function renderTurnProgress(
   turnCount: number,

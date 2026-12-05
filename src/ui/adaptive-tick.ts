@@ -35,8 +35,10 @@ export class AdaptiveTick {
   }
 
   setIntervalMs(ms: number): void {
-    this.intervalMs = Math.max(1, Math.floor(ms));
-    if (this.release) this.clock.setCadence(this.key, this.intervalMs);
+    const next = Math.max(1, Math.floor(ms));
+    if (next === this.intervalMs) return;
+    this.intervalMs = next;
+    if (this.release) this.clock.setCadence(this.key, next);
   }
 
   get running(): boolean {
@@ -45,7 +47,9 @@ export class AdaptiveTick {
 
   ensure(intervalMs?: number): void {
     if (intervalMs !== undefined) this.setIntervalMs(intervalMs);
-    if (this.release) return;
+    // A release whose lease was dropped by the clock (isAlive turned false) is
+    // stale — fall through and lease again instead of trusting the handle.
+    if (this.release && this.clock.has(this.key)) return;
     this.release = this.clock.lease(
       this.key,
       this.intervalMs,
@@ -57,11 +61,13 @@ export class AdaptiveTick {
   /** Restart the period from now with the given interval (or the current one). */
   reschedule(intervalMs?: number): void {
     if (intervalMs !== undefined) this.setIntervalMs(intervalMs);
-    if (!this.release) {
+    if (!this.release || !this.clock.has(this.key)) {
       this.ensure();
       return;
     }
-    this.clock.setCadence(this.key, this.intervalMs);
+    // setIntervalMs already re-armed when the cadence changed; without an
+    // argument the caller asked to restart the same period from now.
+    if (intervalMs === undefined) this.clock.setCadence(this.key, this.intervalMs);
   }
 
   stop(): void {

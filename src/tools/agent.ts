@@ -954,8 +954,8 @@ Guidelines:
       });
 
       // Animate on the shared motion clock (smooth braille rotation). The
-      // frame index is time-derived, so a slow tick slows the rotation instead
-      // of skipping frames.
+      // frame index is time-derived, so a late tick advances the glyph further
+      // along the sequence rather than replaying missed frames.
       const stopSpinner = getMotionClock().lease(
         `agent-tool-spinner:${++foregroundSpinnerCount}`,
         MOTION.frame.primary,

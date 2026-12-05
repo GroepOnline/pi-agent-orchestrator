@@ -178,11 +178,12 @@ export class AgentDashboard implements Component {
   }
 
   /**
-   * Time-derived glyph frame. Motion speed is a function of the wall clock, so
-   * a slow or jittery repaint slows the animation instead of jumping it.
+   * Time-derived glyph frame, sampled at the paint budget so each paced
+   * repaint advances exactly one glyph — sampling faster would skip whole
+   * cycles (four-frame styles would freeze on one glyph).
    */
   private currentFrame(now = Date.now()): number {
-    return frameIndexAt(this.motionAnchor, now, MOTION.frame.primary);
+    return frameIndexAt(this.motionAnchor, now, MOTION.budget.dashboardPaint);
   }
 
   // ════════════════════════════════════════════════════════════════
@@ -218,8 +219,9 @@ export class AgentDashboard implements Component {
     // render() derives it from the same anchor.
     this.refreshAgents();
 
-    // Redraw on structural change, plus a bounded motion paint budget.
-    if (this.dirty || this.paintPacer.due(Date.now())) {
+    // Redraw on structural change; motion paints are also gated on active
+    // work so an idle dashboard does not repaint every poll.
+    if (this.dirty || (this.hasRunningAgents() && this.paintPacer.due(Date.now()))) {
       this.requestRender();
     }
 
@@ -395,17 +397,21 @@ export class AgentDashboard implements Component {
     this.dirty = true;
     this.requestRender();
     this.stopStatusFlash();
-    // Lease only the fade tail: repaint at a quarter of the fade so the
-    // message dims smoothly, then release the lease and clear the text.
+    // Lease only the fade tail: the message holds full brightness until then,
+    // so earlier repaints would redraw an identical frame. Repaint at a
+    // quarter of the fade so the dim step lands on time, then release the
+    // lease and clear the text.
     this.releaseStatusFlash = getMotionClock().lease(
       `dashboard-status:${this.statusMessageAt}`,
       Math.max(1, Math.round(MOTION.duration.flashFade / 4)),
       () => {
         if (this.closed) return;
-        if (Date.now() - this.statusMessageAt >= MOTION.duration.flash) {
+        const elapsed = Date.now() - this.statusMessageAt;
+        if (elapsed >= MOTION.duration.flash) {
           this.statusMessage = "";
           this.stopStatusFlash();
         }
+        if (elapsed < MOTION.duration.flash - MOTION.duration.flashFade) return;
         this.dirty = true;
         this.requestRender();
       },
@@ -960,8 +966,9 @@ export class AgentDashboard implements Component {
     } else {
       lines.push(...renderDashboardDetailPanel(safeWidth, th, box, state, this.options.manager));
       // Show temporary status message in the footer.
-      // Status flash brightness is time-derived, so it fades instead of
-      // switching off after a stray timer fires.
+      // Status flash brightness is time-derived: it switches from highlight
+      // to dim at the fade midpoint instead of switching off after a stray
+      // timer fires.
       const level = this.statusLevel();
       if (level > 0) {
         const color = level > 0.5 ? th.highlight : th.dim;

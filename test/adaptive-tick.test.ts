@@ -77,16 +77,32 @@ describe("AdaptiveTick — shared clock", () => {
 
   it("leases every tick from one process-wide timer", () => {
     getMotionClock().cancelAll();
+    const onTick = [vi.fn(), vi.fn(), vi.fn()];
     const ticks = [
-      new AdaptiveTick(() => true, () => {}, 160),
-      new AdaptiveTick(() => true, () => {}, 200),
-      new AdaptiveTick(() => true, () => {}, 1000),
+      new AdaptiveTick(() => true, onTick[0]!, 160),
+      new AdaptiveTick(() => true, onTick[1]!, 200),
+      new AdaptiveTick(() => true, onTick[2]!, 1000),
     ];
 
     for (const tick of ticks) tick.ensure();
 
     expect(ticks.filter((tick) => tick.running).length).toBe(3);
     expect(vi.getTimerCount()).toBe(1);
+
+    // Each lease fires at its own cadence off the shared timer.
+    vi.advanceTimersByTime(160);
+    expect(onTick[0]).toHaveBeenCalledTimes(1);
+    expect(onTick[1]).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(40);
+    expect(onTick[1]).toHaveBeenCalledTimes(1);
+    expect(onTick[2]).not.toHaveBeenCalled();
+
+    // Stopping one tick leaves the others running.
+    ticks[0]!.stop();
+    vi.advanceTimersByTime(800);
+    expect(onTick[2]).toHaveBeenCalledTimes(1);
+    expect(onTick[0]).toHaveBeenCalledTimes(1);
+    expect(onTick[1]!.mock.calls.length).toBeGreaterThan(1);
 
     for (const tick of ticks) tick.stop();
     expect(vi.getTimerCount()).toBe(0);

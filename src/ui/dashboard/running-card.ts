@@ -32,8 +32,9 @@ export function renderRunningCard(
   const description = rec.description || "No task description provided";
   const currentActivity = activityText(rec, activity);
   // The activity gutter breathes on the same clock phase as the spinner, so the
-  // card has a heartbeat instead of a static bar.
-  const tone = breatheTone(state.frame * MOTION.frame.primary, MOTION.duration.breathe);
+  // card has a heartbeat instead of a static bar. `state.frame` is sampled at
+  // the paint cadence; multiplying recovers the elapsed wall time.
+  const tone = breatheTone(state.frame * MOTION.budget.dashboardPaint, MOTION.duration.breathe);
   const breathing = tone >= MOTION.amplitude.breatheTones - 1;
   const activityGlyph = rec.status === "running" && breathing ? `${th.accent}┊${th.reset}` : `${th.dim}┊${th.reset}`;
   const background = selected ? (th.bgSelected || th.bgCard || "") : (th.bgCard || "");
@@ -56,11 +57,13 @@ export function renderRunningCard(
     cardLine(`${activityGlyph} ${th.dim}${fastTruncate(currentActivity, Math.max(1, contentW - 2))}${th.reset}`),
   ];
 
-  if (rec.status === "running" && activity) {
-    // Reserved for the whole run: the row is present from the first frame, so
-    // the card does not grow a line (and shove its neighbours down) the moment
-    // a turn budget becomes known.
-    lines.push(cardLine(`${th.dim}turn budget${th.reset}  ${renderTurnProgress(activity.turnCount, activity.maxTurns ?? null, 14, th)}`));
+  if (rec.status === "running") {
+    // Reserved for the whole run: the row is present from the first frame —
+    // even before the activity entry exists — so the card does not grow a
+    // line (and shove its neighbours down) once a turn budget becomes known.
+    const maxTurns = activity?.maxTurns ?? null;
+    const label = maxTurns === null || maxTurns <= 0 ? "turns" : "turn budget";
+    lines.push(cardLine(`${th.dim}${label}${th.reset}  ${renderTurnProgress(activity?.turnCount ?? 0, maxTurns, 14, th)}`));
   }
 
   lines.push(wrapBackground(` ${th.border}${box.bl}${box.h.repeat(Math.max(0, cardW - 2))}${box.br}${th.reset}`));

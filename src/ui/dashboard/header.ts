@@ -36,11 +36,11 @@ function compactMeter(value: number, maximum: number, width: number, th: Dashboa
   const ratio = Math.max(0, Math.min(1, value / maximum));
   const color = ratio >= 0.9 ? th.error : ratio >= 0.75 ? th.highlight : th.accent;
   // Eighth-block fill: the meter advances within a cell instead of stepping a
-  // whole `■` at a time, and its width never changes as usage grows.
+  // whole cell at a time, and its width never changes as usage grows.
   const { full, partial } = subCellFill(value, maximum, width);
   const partialGlyph = "▏▎▍▌▋▊▉"[Math.max(0, partial - 1)] ?? "";
   const filledWidth = full + (partial > 0 ? 1 : 0);
-  const filled = `${"■".repeat(full)}${partial > 0 ? partialGlyph : ""}`;
+  const filled = `${"█".repeat(full)}${partial > 0 ? partialGlyph : ""}`;
   return `${color}${filled}${th.reset}${th.dim}${"·".repeat(Math.max(0, width - filledWidth))}${th.reset}`;
 }
 

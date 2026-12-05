@@ -58,6 +58,9 @@ describe("easeSine / easeCubic / easeExpo", () => {
 
   it("easeSine is symmetric around the midpoint", () => {
     expect(easeSine(0.5)).toBeCloseTo(0.5, 10);
+    for (let t = 0; t <= 0.5; t += 0.05) {
+      expect(easeSine(t) + easeSine(1 - t)).toBeCloseTo(1, 8);
+    }
   });
 });
 
@@ -102,7 +105,7 @@ describe("pulseLevel / breatheTone", () => {
 });
 
 describe("settleLevel", () => {
-  it("starts at full emphasis and decays to zero", () => {
+  it("starts at zero and rises to full emphasis", () => {
     expect(settleLevel(0)).toBe(0);
     expect(settleLevel(MOTION.budget.settle)).toBe(1);
     expect(settleLevel(MOTION.budget.settle * 2)).toBe(1);
