@@ -54,10 +54,15 @@ export const MOTION = {
   budget: {
     /** Hard cap on render requests (~60 fps). */
     microtaskGap: 16,
-    /** Minimum gap between motion-only repaints while work is active. */
-    dashboardPaint: 320,
+    /**
+     * Minimum gap between motion-only repaints while work is active. Glyph
+     * frames are sampled at this same period, so each paint advances exactly
+     * one glyph: too long and the spinner reads as stepping, too short and
+     * short-cycle styles alias to a single frozen frame.
+     */
+    dashboardPaint: 160,
     /** Minimum gap between motion-only repaints in the compact widget. */
-    widgetPaint: 320,
+    widgetPaint: 160,
     /** How long a finished agent's success emphasis settles before dimming. */
     settle: 640,
   },
@@ -133,7 +138,7 @@ export function easeExpo(t: number): number {
  */
 export function spring(
   t: number,
-  options: { frequency?: number; damping?: number } = {},
+  options: { frequency?: number; damping?: number } = {}
 ): number {
   const x = clamp01(t);
   if (x === 0) return 0;
@@ -145,7 +150,11 @@ export function spring(
   const zeta = damping <= 0 ? 0.0001 : Math.min(damping, 0.99);
   const omegaD = omega * Math.sqrt(1 - zeta * zeta);
   const decay = Math.exp(-zeta * omega * x);
-  return 1 - decay * (Math.cos(omegaD * x) + ((zeta * omega) / omegaD) * Math.sin(omegaD * x));
+  return (
+    1 -
+    decay *
+      (Math.cos(omegaD * x) + ((zeta * omega) / omegaD) * Math.sin(omegaD * x))
+  );
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -173,16 +182,19 @@ export function frameIndexAt(
   anchorMs: number,
   nowMs: number,
   frameMs: number = MOTION.frame.primary,
-  count?: number,
+  count?: number
 ): number {
   const safeFrame = Math.max(1, frameMs);
   const index = Math.floor((nowMs - anchorMs) / safeFrame);
   if (count !== undefined && count > 0) return positiveModulo(index, count);
-  return Math.max(index , 0);
+  return Math.max(index, 0);
 }
 
 /** Ambient breath level in [0, 1]: rest → peak → rest over one full period. */
-export function pulseLevel(elapsedMs: number, periodMs: number = MOTION.duration.breathe): number {
+export function pulseLevel(
+  elapsedMs: number,
+  periodMs: number = MOTION.duration.breathe
+): number {
   return (1 - Math.cos(2 * Math.PI * phaseAt(elapsedMs, periodMs))) / 2;
 }
 
@@ -190,7 +202,7 @@ export function pulseLevel(elapsedMs: number, periodMs: number = MOTION.duration
 export function breatheTone(
   elapsedMs: number,
   periodMs: number = MOTION.duration.breathe,
-  tones: number = MOTION.amplitude.breatheTones,
+  tones: number = MOTION.amplitude.breatheTones
 ): number {
   const safeTones = Math.max(1, Math.floor(tones));
   const level = pulseLevel(elapsedMs, periodMs);
@@ -201,7 +213,10 @@ export function breatheTone(
  * Settle progress for a finished row: 0 at completion, rising to 1 once the
  * row has cooled (a spring, so it arrives with a little weight).
  */
-export function settleLevel(elapsedMs: number, durationMs: number = MOTION.budget.settle): number {
+export function settleLevel(
+  elapsedMs: number,
+  durationMs: number = MOTION.budget.settle
+): number {
   if (durationMs <= 0) return 0;
   return spring(clamp01(elapsedMs / durationMs));
 }
@@ -210,7 +225,7 @@ export function settleLevel(elapsedMs: number, durationMs: number = MOTION.budge
 export function flashLevel(
   elapsedMs: number,
   lifetimeMs: number = MOTION.duration.flash,
-  fadeMs: number = MOTION.duration.flashFade,
+  fadeMs: number = MOTION.duration.flashFade
 ): number {
   if (elapsedMs <= 0) return 1;
   if (elapsedMs >= lifetimeMs) return 0;
@@ -282,7 +297,9 @@ export function resolveCadence(role: CadenceRole, input: CadenceInput): number {
     if (input.agentCount >= 50) return MOTION.cadence.highLoad;
   }
   if (input.hasActive) {
-    return role === "dashboard" ? MOTION.cadence.active : MOTION.cadence.widgetActive;
+    return role === "dashboard"
+      ? MOTION.cadence.active
+      : MOTION.cadence.widgetActive;
   }
   if (input.idleMs !== undefined) return Math.max(1, input.idleMs);
   return role === "dashboard" ? MOTION.cadence.idle : MOTION.cadence.widgetIdle;
@@ -300,7 +317,10 @@ export type MotionTimer = ReturnType<typeof setTimeout>;
  * parks a timer instead of blocking host exit. Tests inject their own
  * scheduler, which is also how the unref-ability here is pinned.
  */
-export function defaultMotionTimer(callback: () => void, delayMs: number): MotionTimer {
+export function defaultMotionTimer(
+  callback: () => void,
+  delayMs: number
+): MotionTimer {
   const handle = setTimeout(callback, delayMs);
   handle.unref?.();
   return handle;
@@ -346,13 +366,17 @@ export class MotionClock {
   private timer: MotionTimer | undefined;
   private tick = 0;
   private readonly nowFn: () => number;
-  private readonly setTimer: (callback: () => void, delayMs: number) => MotionTimer;
+  private readonly setTimer: (
+    callback: () => void,
+    delayMs: number
+  ) => MotionTimer;
   private readonly clearTimerFn: (handle: MotionTimer) => void;
 
   constructor(options: MotionClockOptions = {}) {
     this.nowFn = options.now ?? (() => Date.now());
     this.setTimer = options.setTimer ?? defaultMotionTimer;
-    this.clearTimerFn = options.clearTimer ?? ((handle) => clearTimeout(handle));
+    this.clearTimerFn =
+      options.clearTimer ?? ((handle) => clearTimeout(handle));
   }
 
   /**
@@ -363,7 +387,7 @@ export class MotionClock {
     key: string,
     cadenceMs: number,
     onFrame: (frame: MotionFrame) => void,
-    options: MotionLeaseOptions = {},
+    options: MotionLeaseOptions = {}
   ): () => void {
     const safeCadence = Math.max(1, Math.floor(cadenceMs));
     // Always a fresh entry: the release below is bound to this object, so a
@@ -428,7 +452,8 @@ export class MotionClock {
   get cadenceMs(): number {
     let shortest = 0;
     for (const lease of this.leases.values()) {
-      if (shortest === 0 || lease.cadenceMs < shortest) shortest = lease.cadenceMs;
+      if (shortest === 0 || lease.cadenceMs < shortest)
+        shortest = lease.cadenceMs;
     }
     return shortest;
   }
@@ -522,7 +547,9 @@ export function getMotionClock(): MotionClock {
  * Replace the shared clock (tests only). Pass `undefined` to restore the lazy
  * default. The previous clock is stopped so no stray timer survives.
  */
-export function setMotionClock(clock: MotionClock | undefined): MotionClock | undefined {
+export function setMotionClock(
+  clock: MotionClock | undefined
+): MotionClock | undefined {
   const previous = sharedClock;
   previous?.cancelAll();
   sharedClock = clock;
