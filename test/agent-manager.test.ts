@@ -519,7 +519,7 @@ describe("AgentManager — isolation: worktree fails loud, no silent fallback", 
 
   it("spawn() handles async worktree failure and cleans up record", async () => {
     const { createWorktree } = await import("../src/worktree.js");
-    vi.mocked(createWorktree).mockResolvedValueOnce(undefined);
+    vi.mocked(createWorktree).mockRejectedValueOnce(new Error('Cannot run with isolation: "worktree"'));
     vi.mocked(runAgent).mockClear();
 
     manager = new AgentManager();

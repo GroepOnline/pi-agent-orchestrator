@@ -154,6 +154,7 @@ async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source
       extensions: parseInheritField(fm.extensions ?? fm.inherit_extensions),
       skills: parseInheritField(fm.skills ?? fm.inherit_skills),
       model: parseString(fm.model),
+      modelRole: fm.model_role === "boss" || fm.model_role === "worker" ? fm.model_role : undefined,
       thinking: parseThinkingLevel(parseString(fm.thinking)),
       maxTurns: parseNonNegativeInt(fm.max_turns),
       systemPrompt: body.trim(),

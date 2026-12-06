@@ -15,8 +15,13 @@ import type { SettingsGetters, SubagentsSettings } from "../settings.js";
 /**
  * Build a settings snapshot for persistence.
  */
-export function buildSettingsSnapshot(manager: AgentManager, getters: SettingsGetters): SubagentsSettings {
+export function buildSettingsSnapshot(
+  manager: AgentManager,
+  getters: SettingsGetters,
+  modelOverrides?: Pick<SubagentsSettings, "bossModel" | "workerModel" | "validatorModel">,
+): SubagentsSettings {
   return {
+    ...modelOverrides,
     maxConcurrent: manager.getMaxConcurrent(),
     perAgentTokenLimit: manager.getPerAgentTokenLimit(),
     ...manager.getSessionLimits(),

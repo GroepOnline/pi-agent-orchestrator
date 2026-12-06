@@ -509,7 +509,7 @@ describe("Handoff v2 \u2014 STUCK escalation", () => {
     expect(r!.escalationReason).toBe("Missing write scope on target repository");
   });
 
-  it("accepts a stuck handoff when optional escalationReason is omitted", () => {
+  it("rejects a stuck handoff when escalationReason is omitted", () => {
     const text = `\`\`\`json
 {
   "type": "handoff",
@@ -518,10 +518,7 @@ describe("Handoff v2 \u2014 STUCK escalation", () => {
   "findings": ["Two incompatible API versions exist"]
 }
 \`\`\``;
-    const r = parseHandoff(text);
-    expect(r).not.toBeNull();
-    expect(r!.status).toBe("stuck");
-    expect(r!.escalationReason).toBeUndefined();
+    expect(parseHandoff(text)).toBeNull();
   });
 
   it("rejects empty, non-string, or over-length escalationReason", () => {
@@ -561,6 +558,7 @@ describe("Handoff v2 \u2014 STUCK escalation", () => {
   it("documents 'stuck' status in all handoff prompt compression levels", () => {
     for (const level of ["minimal", "balanced", "aggressive"] as const) {
       expect(buildHandoffPrompt(level)).toContain("stuck");
+      expect(buildHandoffPrompt(level)).toContain("escalationReason");
     }
   });
 });

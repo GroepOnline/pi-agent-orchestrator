@@ -21,7 +21,7 @@ import { type HookRegistry } from "./hooks.js";
 import { outcomeFromRunnerErrorCode, totalTokens } from "./spend.js";
 import type { AgentInvocation, AgentRecord, IsolationMode, SubagentType, ThinkingLevel } from "./types.js";
 import { addUsage } from "./usage.js";
-import { cleanupWorktree, createWorktree, pruneWorktrees, } from "./worktree.js";
+import { cleanupWorktree, createWorktree, pruneWorktrees, type WorktreeInfo, } from "./worktree.js";
 
 export type OnAgentComplete = (record: AgentRecord) => void;
 export type OnAgentStart = (record: AgentRecord) => void;
@@ -475,19 +475,12 @@ export class AgentManager {
     // Now async to avoid blocking the spawn pipeline during `git worktree add`.
     let worktreeCwd: string | undefined;
     if (options.isolation === "worktree") {
-      let wt: Awaited<ReturnType<typeof createWorktree>>;
+      let wt: WorktreeInfo;
       try {
         wt = await createWorktree(ctx.cwd, id, { failClosed: true });
       } catch (err) {
         detach();
         throw err;
-      }
-      if (!wt) {
-        detach();
-        throw new Error(
-          'Cannot run with isolation: "worktree" — not a git repo, no commits yet, or `git worktree add` failed. ' +
-          'Initialize git and commit at least once, or omit `isolation`.',
-        );
       }
       record.worktree = wt;
       worktreeCwd = wt.path;

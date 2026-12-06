@@ -38,7 +38,7 @@ import { type HookRegistry, normalizeHookResponse } from "./hooks.js";
 import { logger } from "./logger.js";
 import { buildMemoryBlock, buildReadOnlyMemoryBlock } from "./memory.js";
 import { buildAgentPrompt, type PromptExtras } from "./prompts.js";
-import { loadSettings } from "./settings.js";
+import { loadSettings, resolveRoleModel } from "./settings.js";
 import { preloadSkills } from "./skill-loader.js";
 import {
   type AgentAbortReason,
@@ -744,13 +744,12 @@ export async function runAgent(
   });
   await loader.reload();
 
-  // Resolve model with circuit breaker. A `subagentModel` setting can override
-  // the agent's configured model ("inherit" falls back to the session-default
-  // model; "provider/modelId" pins a specific one). Lets read-only agents move
-  // off a broken configured model without a code change.
+  // Role overrides apply to the execution agent and explicitly opted-in
+  // profiles. Other agents retain the existing global/per-agent precedence.
   const loadedSettings = loadSettings(effectiveCwd);
+  const role = agentConfig?.modelRole ?? (type === "general-purpose" ? "worker" : undefined);
   const configuredModel = resolveConfiguredModel(
-    loadedSettings.workerModel ?? loadedSettings.subagentModel,
+    role ? resolveRoleModel(loadedSettings, role) : loadedSettings.subagentModel,
     agentConfig?.model,
   );
   let model = options.model ?? resolveDefaultModel(
@@ -1290,7 +1289,7 @@ export async function runAgent(
       {
         pi: options.pi,
         model: options.model,
-        validatorModelSetting: loadedSettings.validatorModel,
+        validatorModelSetting: resolveRoleModel(loadedSettings, "validator"),
         signal: options.signal,
         hooks: options.hooks,
         onToolActivity: options.onToolActivity,

@@ -913,7 +913,7 @@ describe("role-tiered model settings (bossModel, workerModel, validatorModel)", 
     const legacyOnly = { subagentModel: "anthropic/claude-haiku-4-5" };
     expect(resolveRoleModel(legacyOnly, "boss")).toBe("anthropic/claude-haiku-4-5");
     expect(resolveRoleModel(legacyOnly, "worker")).toBe("anthropic/claude-haiku-4-5");
-    expect(resolveRoleModel(legacyOnly, "validator")).toBe("anthropic/claude-haiku-4-5");
+    expect(resolveRoleModel(legacyOnly, "validator")).toBeUndefined();
     expect(resolveRoleModel(undefined, "validator")).toBeUndefined();
   });
 });

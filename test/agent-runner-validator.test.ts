@@ -1,6 +1,3 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
@@ -299,54 +296,10 @@ describe("runAdversarialValidation", () => {
     expect(runAgent.mock.calls[0][3].model).toBe(neonModel);
   });
 
-  it("loads validatorModel from project settings via ctx.cwd when not passed explicitly", async () => {
-    const projectDir = mkdtempSync(join(tmpdir(), "pi-validator-settings-"));
-    const globalDir = mkdtempSync(join(tmpdir(), "pi-validator-global-"));
-    const prevEnv = process.env.PI_CODING_AGENT_DIR;
-    process.env.PI_CODING_AGENT_DIR = globalDir;
-    try {
-      mkdirSync(join(projectDir, ".pi"), { recursive: true });
-      writeFileSync(
-        join(projectDir, ".pi", "subagents.json"),
-        JSON.stringify({ validatorModel: "google/gemini-4-neon" }),
-        "utf-8",
-      );
-      const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
-      const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;
-      const ctxWithProject = {
-        cwd: projectDir,
-        modelRegistry: {
-          find: (provider: string, modelId: string) =>
-            provider === "google" && modelId === "gemini-4-neon" ? neonModel : undefined,
-        },
-      } as unknown as ExtensionContext;
-      const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
-
-      await runAdversarialValidation(
-        session,
-        ctxWithProject,
-        "original",
-        makeConfig([{ agentId: "v1", criteria: ["is correct"] }]),
-        "agent-1",
-        passDeps({ runAgent, model: workerModel }),
-      );
-
-      expect(runAgent.mock.calls[0][3].model).toBe(neonModel);
-    } finally {
-      if (prevEnv === undefined) {
-        delete process.env.PI_CODING_AGENT_DIR;
-      } else {
-        process.env.PI_CODING_AGENT_DIR = prevEnv;
-      }
-      rmSync(projectDir, { recursive: true, force: true });
-      rmSync(globalDir, { recursive: true, force: true });
-    }
-  });
-
   it("falls back to deps.model when validatorModelSetting is unavailable in registry", () => {
     const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
     const ctxWithEmptyRegistry = {
-      modelRegistry: { find: () => undefined },
+      modelRegistry: { find: () => ({ provider: "google", id: "gemini-4-neon" }), getAvailable: () => [] },
     } as unknown as ExtensionContext;
 
     expect(

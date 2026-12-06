@@ -84,12 +84,15 @@ export async function createWorktree(
 
   // Verify we're in a git repo with at least one commit (HEAD must exist)
   try {
-    await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd, timeout: 5000 });
-  } catch {
+    const { stdout } = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd, timeout: 5000 });
+    if (stdout.trim() !== "true") {
+      throw new Error("Git reported that the path is outside a working tree.");
+    }
+  } catch (error) {
     if (failClosed) {
       throw new Error(
-        'Cannot run with isolation: "worktree" — directory is not a git repository. ' +
-          'Initialize git and commit at least once, or omit `isolation`.',
+        `Cannot run with isolation: "worktree" — directory is not a git repository or Git could not verify it: ${formatCleanupError(error)}.`,
+        { cause: error },
       );
     }
     return undefined;
@@ -120,6 +123,7 @@ export async function createWorktree(
     });
     return { path: worktreePath, branch };
   } catch (error) {
+    await removeWorktree(cwd, worktreePath);
     if (failClosed) {
       throw new Error(
         `Cannot run with isolation: "worktree" — \`git worktree add\` failed: ${formatCleanupError(error)}. Fix git worktree state or omit \`isolation\`.`,

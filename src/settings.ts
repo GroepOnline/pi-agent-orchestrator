@@ -159,8 +159,8 @@ const MODEL_OVERRIDE_KEYS = ["subagentModel", "bossModel", "workerModel", "valid
 
 /**
  * Resolve the configured model string for a given role tier, preserving 100%
- * backwards compatibility with `subagentModel` when role-specific overrides
- * are omitted.
+ * backwards compatibility with `subagentModel` for spawned bosses and workers.
+ * Validator routing uses the validation loop's existing fallback.
  */
 export function resolveRoleModel(
   settings: SubagentsSettings | undefined,
@@ -173,7 +173,7 @@ export function resolveRoleModel(
     case "worker":
       return settings.workerModel ?? settings.subagentModel;
     case "validator":
-      return settings.validatorModel ?? settings.subagentModel;
+      return settings.validatorModel;
   }
 }
 
@@ -218,7 +218,7 @@ function validateEnum<T extends string>(
  * `resolveDefaultModel` (which would look like a broken pin, not an intentional
  * inherit). `modelId` may itself contain slashes, so only the first `/` splits.
  */
-function isValidSubagentModel(value: string): boolean {
+export function isValidSubagentModel(value: string): boolean {
   if (value === "inherit") return true;
   const slashIdx = value.indexOf("/");
   return slashIdx > 0 && slashIdx < value.length - 1;

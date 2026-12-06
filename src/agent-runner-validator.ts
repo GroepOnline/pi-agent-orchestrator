@@ -24,7 +24,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CompactionSnapshot } from "./compaction-snapshot.js";
 import type { HookRegistry } from "./hooks.js";
-import { loadSettings } from "./settings.js";
+import { logger } from "./logger.js";
 import type { AgentConfig, ValidationResult } from "./types.js";
 import {
   buildValidatorPrompt,
@@ -115,8 +115,7 @@ const VALIDATION_MAX_RETRIES = 2;
  * Resolve the model used for adversarial validators.
  * Precedence:
  * 1. Explicit `deps.validatorModel` (already-resolved `Model<Api>`).
- * 2. Configured `validatorModel` string from `deps.validatorModelSetting` or
- *    `loadSettings(ctx.cwd).validatorModel` (when `ctx.cwd` is a non-empty string):
+ * 2. Configured `validatorModel` string from the caller's settings snapshot:
  *    - `"inherit"` → `ctx.model` (session default; falls back to `deps.model` if unset)
  *    - `"<provider>/<modelId>"` → `ctx.modelRegistry.find(provider, modelId)`
  *      (falls back to `deps.model` if not found in registry)
@@ -128,11 +127,7 @@ export function resolveValidatorModel(
 ): Model<Api> | undefined {
   if (deps.validatorModel) return deps.validatorModel;
 
-  const configured =
-    deps.validatorModelSetting ??
-    (typeof ctx?.cwd === "string" && ctx.cwd.length > 0
-      ? loadSettings(ctx.cwd).validatorModel
-      : undefined);
+  const configured = deps.validatorModelSetting;
 
   if (!configured) return deps.model;
   if (configured === "inherit") return ctx?.model ?? deps.model;
@@ -141,10 +136,18 @@ export function resolveValidatorModel(
   if (slashIdx > 0 && slashIdx < configured.length - 1) {
     const provider = configured.slice(0, slashIdx);
     const modelId = configured.slice(slashIdx + 1);
-    const resolved = ctx?.modelRegistry?.find?.(provider, modelId);
-    if (resolved) return resolved;
+    const registry = ctx?.modelRegistry;
+    const resolved = registry?.find?.(provider, modelId);
+    const available = registry?.getAvailable?.();
+    if (resolved && (!available || available.some((model) => model.provider === provider && model.id === modelId))) {
+      return resolved;
+    }
   }
 
+  logger.warn("Configured validator model is unavailable; using the default validation model", { configured });
+  if (ctx?.hasUI) {
+    ctx.ui.notify(`Validator model ${configured} is unavailable. Using the default validation model.`, "warning");
+  }
   return deps.model;
 }
 

@@ -76,6 +76,7 @@ export interface AgentConfig {
     /** true = inherit all, string[] = only listed, false = none */
     skills: true | readonly string[] | false;
     model?: string;
+    modelRole?: "boss" | "worker";
     thinking?: ThinkingLevel;
     maxTurns?: number;
     systemPrompt: string;

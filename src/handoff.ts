@@ -278,7 +278,7 @@ function validateHandoffShape(obj: Record<string, unknown>): string[] {
   } else if (obj.findings.length > MAX_FINDINGS_COUNT) {
     issues.push(`findings (too many: ${obj.findings.length})`);
   }
-  if (obj.escalationReason !== undefined) {
+  if (obj.status === "stuck" || obj.escalationReason !== undefined) {
     if (typeof obj.escalationReason !== "string" || obj.escalationReason.trim().length === 0) {
       issues.push("escalationReason");
     } else if (obj.escalationReason.length > MAX_ESCALATION_REASON_LENGTH) {
@@ -573,7 +573,7 @@ Field descriptions:
 - **status** (required): "success" (task complete), "partial" (partially complete), "failed" (could not complete), or "stuck" (blocked — escalate to Boss)
 - **summary** (required): Concise 2-3 sentence summary of what was accomplished
 - **findings** (required): Key discoveries, decisions, or results — at least one item
-- **escalationReason** (optional): Concise blocker description when \`status\` is \`"stuck"\` so the Boss can intervene
+- **escalationReason** (required for stuck): Concise blocker description when \`status\` is \`"stuck"\` so the Boss can intervene
 - **nextSteps** (optional): What should happen next, if applicable
 - **confidence** (optional): Number 0-1 indicating your confidence in the result quality
 - **evidence** (optional): Absolute file paths that support your findings
@@ -623,11 +623,12 @@ End your response with a \`\`\`json handoff block so parent agents can parse res
 }
 \`\`\`\`
 
-Fields: **type**="handoff", **status**="success"|"partial"|"failed"|"stuck", **findings** required (≥1), **summary** required, **escalationReason** optional (for \`stuck\`), **nextSteps** optional, **confidence** 0-1 optional, **evidence** optional, **files** optional, **artifacts** optional (v2 typed union: \`file\`/\`branch\`/\`url\`/\`note\`).`;
+Fields: **type**="handoff", **status**="success"|"partial"|"failed"|"stuck", **findings** required (≥1), **summary** required, **escalationReason** required for \`stuck\`, **nextSteps** optional, **confidence** 0-1 optional, **evidence** optional, **files** optional, **artifacts** optional (v2 typed union: \`file\`/\`branch\`/\`url\`/\`note\`).`;
 
 /** @see HANDOFF_FULL — shared JSDoc for all three variants. */
 const HANDOFF_AGGRESSIVE = `# Handoff
-End with \`\`\`json: {"type":"handoff","status":"success|partial|failed|stuck","summary":"...","findings":["..."]}`;
+End with \`\`\`json: {"type":"handoff","status":"success|partial|failed|stuck","summary":"...","findings":["..."]}
+For stuck, include a non-empty "escalationReason" describing the blocker.`;
 
 /**
  * Build a handoff template for injection into an agent's system prompt.
