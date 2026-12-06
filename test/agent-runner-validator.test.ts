@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -5,7 +9,7 @@ import type {
   RunAgentFn,
   ValidationDeps,
 } from "../src/agent-runner-validator.js";
-import { runAdversarialValidation } from "../src/agent-runner-validator.js";
+import { resolveValidatorModel, runAdversarialValidation } from "../src/agent-runner-validator.js";
 import type { AgentConfig } from "../src/types.js";
 
 // Structurally complete AgentConfig fixture: the return-type annotation makes
@@ -247,5 +251,109 @@ describe("runAdversarialValidation", () => {
     // Promise.all fan-out rather than a sequential await loop (which would
     // cap maxInFlight at 1).
     expect(maxInFlight).toBe(validatorCount);
+  });
+
+  it("uses deps.validatorModel instead of deps.model when configured", async () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;
+    const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+
+    await runAdversarialValidation(
+      session,
+      ctx,
+      "original",
+      makeConfig([{ agentId: "v1", criteria: ["is correct"] }]),
+      "agent-1",
+      passDeps({ runAgent, model: workerModel, validatorModel: neonModel }),
+    );
+
+    expect(runAgent).toHaveBeenCalledTimes(1);
+    expect(runAgent.mock.calls[0][3].model).toBe(neonModel);
+  });
+
+  it("resolves validatorModelSetting via ctx.modelRegistry instead of sharing deps.model", async () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;
+    const find = vi.fn((provider: string, modelId: string) =>
+      provider === "google" && modelId === "gemini-4-neon" ? neonModel : undefined,
+    );
+    const ctxWithRegistry = {
+      modelRegistry: { find },
+    } as unknown as ExtensionContext;
+    const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+
+    await runAdversarialValidation(
+      session,
+      ctxWithRegistry,
+      "original",
+      makeConfig([{ agentId: "v1", criteria: ["is correct"] }]),
+      "agent-1",
+      passDeps({
+        runAgent,
+        model: workerModel,
+        validatorModelSetting: "google/gemini-4-neon",
+      }),
+    );
+
+    expect(find).toHaveBeenCalledWith("google", "gemini-4-neon");
+    expect(runAgent.mock.calls[0][3].model).toBe(neonModel);
+  });
+
+  it("loads validatorModel from project settings via ctx.cwd when not passed explicitly", async () => {
+    const projectDir = mkdtempSync(join(tmpdir(), "pi-validator-settings-"));
+    const globalDir = mkdtempSync(join(tmpdir(), "pi-validator-global-"));
+    const prevEnv = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = globalDir;
+    try {
+      mkdirSync(join(projectDir, ".pi"), { recursive: true });
+      writeFileSync(
+        join(projectDir, ".pi", "subagents.json"),
+        JSON.stringify({ validatorModel: "google/gemini-4-neon" }),
+        "utf-8",
+      );
+      const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+      const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;
+      const ctxWithProject = {
+        cwd: projectDir,
+        modelRegistry: {
+          find: (provider: string, modelId: string) =>
+            provider === "google" && modelId === "gemini-4-neon" ? neonModel : undefined,
+        },
+      } as unknown as ExtensionContext;
+      const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+
+      await runAdversarialValidation(
+        session,
+        ctxWithProject,
+        "original",
+        makeConfig([{ agentId: "v1", criteria: ["is correct"] }]),
+        "agent-1",
+        passDeps({ runAgent, model: workerModel }),
+      );
+
+      expect(runAgent.mock.calls[0][3].model).toBe(neonModel);
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.PI_CODING_AGENT_DIR;
+      } else {
+        process.env.PI_CODING_AGENT_DIR = prevEnv;
+      }
+      rmSync(projectDir, { recursive: true, force: true });
+      rmSync(globalDir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to deps.model when validatorModelSetting is unavailable in registry", () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const ctxWithEmptyRegistry = {
+      modelRegistry: { find: () => undefined },
+    } as unknown as ExtensionContext;
+
+    expect(
+      resolveValidatorModel(ctxWithEmptyRegistry, {
+        model: workerModel,
+        validatorModelSetting: "google/gemini-4-neon",
+      }),
+    ).toBe(workerModel);
   });
 });

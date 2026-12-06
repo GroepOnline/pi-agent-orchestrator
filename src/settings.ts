@@ -42,6 +42,27 @@ export interface SubagentsSettings {
    * - `undefined` (default): each agent uses its own configured model.
    */
   subagentModel?: string;
+  /**
+   * Optional role-tiered model override for Boss / orchestrator agents.
+   * Accepts `"inherit"` or `"<provider>/<modelId>"` (recommended preset:
+   * `"google/gemini-4-neon"` via {@link GEMINI4_ROLE_MODEL_PRESET}).
+   */
+  bossModel?: string;
+  /**
+   * Optional role-tiered model override for execution Worker subagents.
+   * Accepts `"inherit"` or `"<provider>/<modelId>"` (recommended preset:
+   * `"google/gemini-4-hydrogen"` via {@link GEMINI4_ROLE_MODEL_PRESET}).
+   * Falls back to `subagentModel` when omitted.
+   */
+  workerModel?: string;
+  /**
+   * Optional role-tiered model override for adversarial validator agents.
+   * Accepts `"inherit"` or `"<provider>/<modelId>"` (recommended preset:
+   * `"google/gemini-4-neon"` via {@link GEMINI4_ROLE_MODEL_PRESET}).
+   * When configured, `runAdversarialValidation` uses this model instead of
+   * sharing the worker's `deps.model`.
+   */
+  validatorModel?: string;
   /** Persisted motion profile; legacy single-spinner values remain valid. */
   animationStyle?: AnimationStyle;
   uiStyle?: "premium" | "retro" | "plain";
@@ -118,6 +139,43 @@ export const VALID_ANIMATION_STYLES = [
 ] as const satisfies readonly AnimationStyle[];
 const VALID_UI_STYLES = ["premium", "retro", "plain"] as const;
 const VALID_COMPRESSION_LEVELS = ["minimal", "balanced", "aggressive"] as const;
+
+/** Role tiers for model routing. */
+export type AgentModelRole = "boss" | "worker" | "validator";
+
+/**
+ * Recommended role-tiered model preset for Boss / Worker / Validator routing:
+ * - `bossModel`: high-reasoning orchestrator (`google/gemini-4-neon`)
+ * - `workerModel`: fast execution crew (`google/gemini-4-hydrogen`)
+ * - `validatorModel`: independent adversarial verifier (`google/gemini-4-neon`)
+ */
+export const GEMINI4_ROLE_MODEL_PRESET = {
+  bossModel: "google/gemini-4-neon",
+  workerModel: "google/gemini-4-hydrogen",
+  validatorModel: "google/gemini-4-neon",
+} as const satisfies Pick<Required<SubagentsSettings>, "bossModel" | "workerModel" | "validatorModel">;
+
+const MODEL_OVERRIDE_KEYS = ["subagentModel", "bossModel", "workerModel", "validatorModel"] as const;
+
+/**
+ * Resolve the configured model string for a given role tier, preserving 100%
+ * backwards compatibility with `subagentModel` when role-specific overrides
+ * are omitted.
+ */
+export function resolveRoleModel(
+  settings: SubagentsSettings | undefined,
+  role: AgentModelRole,
+): string | undefined {
+  if (!settings) return undefined;
+  switch (role) {
+    case "boss":
+      return settings.bossModel ?? settings.subagentModel;
+    case "worker":
+      return settings.workerModel ?? settings.subagentModel;
+    case "validator":
+      return settings.validatorModel ?? settings.subagentModel;
+  }
+}
 
 const MAX_CONCURRENT_CEILING = 1024;
 const MAX_AGENTS_PER_SESSION_CEILING = 10_000;
@@ -218,12 +276,16 @@ function sanitize(raw: unknown): SubagentsSettings {
   const compression = validateEnum(source, "promptCompressionLevel", VALID_COMPRESSION_LEVELS);
   if (compression) settings.promptCompressionLevel = compression;
 
-  // subagentModel override: accept only the documented shapes — "inherit"
+  // Model overrides (`subagentModel` and role-tiered `bossModel`, `workerModel`,
+  // `validatorModel`): accept only the documented shapes — "inherit"
   // (session-default fallback) or a syntactically valid "provider/modelId" pin.
   // Everything else (empty, malformed pins, non-strings) is dropped so each
   // agent keeps its own configured model (resolveConfiguredModel contract).
-  if (typeof source.subagentModel === "string" && isValidSubagentModel(source.subagentModel)) {
-    settings.subagentModel = source.subagentModel;
+  for (const key of MODEL_OVERRIDE_KEYS) {
+    const value = source[key];
+    if (typeof value === "string" && isValidSubagentModel(value)) {
+      settings[key] = value;
+    }
   }
 
   const booleanFields = [

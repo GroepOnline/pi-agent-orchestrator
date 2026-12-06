@@ -475,7 +475,13 @@ export class AgentManager {
     // Now async to avoid blocking the spawn pipeline during `git worktree add`.
     let worktreeCwd: string | undefined;
     if (options.isolation === "worktree") {
-      const wt = await createWorktree(ctx.cwd, id);
+      let wt: Awaited<ReturnType<typeof createWorktree>>;
+      try {
+        wt = await createWorktree(ctx.cwd, id, { failClosed: true });
+      } catch (err) {
+        detach();
+        throw err;
+      }
       if (!wt) {
         detach();
         throw new Error(

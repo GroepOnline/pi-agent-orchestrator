@@ -24,6 +24,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CompactionSnapshot } from "./compaction-snapshot.js";
 import type { HookRegistry } from "./hooks.js";
+import { loadSettings } from "./settings.js";
 import type { AgentConfig, ValidationResult } from "./types.js";
 import {
   buildValidatorPrompt,
@@ -81,6 +82,14 @@ export type ResumeAgentFn = (
 export interface ValidationDeps {
   pi: ExtensionAPI;
   model?: Model<Api>;
+  /** Optional resolved model override for adversarial validators (takes precedence over `model`). */
+  validatorModel?: Model<Api>;
+  /**
+   * Optional configured validator model string (`"inherit"` or `"<provider>/<modelId>"`),
+   * e.g. from `SubagentsSettings.validatorModel`. Resolved via `ctx.modelRegistry`
+   * when `validatorModel` is not provided directly.
+   */
+  validatorModelSetting?: string;
   signal?: AbortSignal;
   hooks?: HookRegistry;
   runAgent: RunAgentFn;
@@ -101,6 +110,43 @@ export interface ValidationOutput {
 // ── Constants ──────────────────────────────────────────────────────────────
 
 const VALIDATION_MAX_RETRIES = 2;
+
+/**
+ * Resolve the model used for adversarial validators.
+ * Precedence:
+ * 1. Explicit `deps.validatorModel` (already-resolved `Model<Api>`).
+ * 2. Configured `validatorModel` string from `deps.validatorModelSetting` or
+ *    `loadSettings(ctx.cwd).validatorModel` (when `ctx.cwd` is a non-empty string):
+ *    - `"inherit"` → `ctx.model` (session default; falls back to `deps.model` if unset)
+ *    - `"<provider>/<modelId>"` → `ctx.modelRegistry.find(provider, modelId)`
+ *      (falls back to `deps.model` if not found in registry)
+ * 3. `deps.model` (backwards-compatible default).
+ */
+export function resolveValidatorModel(
+  ctx: ExtensionContext | undefined,
+  deps: Pick<ValidationDeps, "model" | "validatorModel" | "validatorModelSetting">,
+): Model<Api> | undefined {
+  if (deps.validatorModel) return deps.validatorModel;
+
+  const configured =
+    deps.validatorModelSetting ??
+    (typeof ctx?.cwd === "string" && ctx.cwd.length > 0
+      ? loadSettings(ctx.cwd).validatorModel
+      : undefined);
+
+  if (!configured) return deps.model;
+  if (configured === "inherit") return ctx?.model ?? deps.model;
+
+  const slashIdx = configured.indexOf("/");
+  if (slashIdx > 0 && slashIdx < configured.length - 1) {
+    const provider = configured.slice(0, slashIdx);
+    const modelId = configured.slice(slashIdx + 1);
+    const resolved = ctx?.modelRegistry?.find?.(provider, modelId);
+    if (resolved) return resolved;
+  }
+
+  return deps.model;
+}
 
 // ── Extracted Validation Loop ──────────────────────────────────────────────
 
@@ -135,6 +181,7 @@ export async function runAdversarialValidation(
 
   const validators = agentConfig!.validators!;
   const agentDescription = getAgentDescription(agentConfig);
+  const effectiveValidatorModel = resolveValidatorModel(ctx, deps);
   let currentText = responseText;
   let validationResults: ValidationResult[] | undefined;
   let validated: boolean | undefined;
@@ -149,7 +196,7 @@ export async function runAdversarialValidation(
     const validatorPromises = validators.map((v) =>
       deps.runAgent(ctx, v.agentId, buildValidatorPrompt(currentText, v.criteria, agentDescription), {
         pi: deps.pi,
-        model: deps.model,
+        model: effectiveValidatorModel,
         isolated: true,
         skipValidators: true,
         levelLimit: 0,

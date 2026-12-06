@@ -748,8 +748,9 @@ export async function runAgent(
   // the agent's configured model ("inherit" falls back to the session-default
   // model; "provider/modelId" pins a specific one). Lets read-only agents move
   // off a broken configured model without a code change.
+  const loadedSettings = loadSettings(effectiveCwd);
   const configuredModel = resolveConfiguredModel(
-    loadSettings(effectiveCwd).subagentModel,
+    loadedSettings.workerModel ?? loadedSettings.subagentModel,
     agentConfig?.model,
   );
   let model = options.model ?? resolveDefaultModel(
@@ -1289,6 +1290,7 @@ export async function runAgent(
       {
         pi: options.pi,
         model: options.model,
+        validatorModelSetting: loadedSettings.validatorModel,
         signal: options.signal,
         hooks: options.hooks,
         onToolActivity: options.onToolActivity,

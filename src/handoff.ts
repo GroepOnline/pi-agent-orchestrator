@@ -19,12 +19,18 @@ import type { PromptCompressionLevel } from "./types.js";
  * are coerced best-effort into a `note` to keep older agents working.
  */
 
+/** Allowed status values for a structured agent handoff (including `"stuck"` for Boss escalation). */
+export const HANDOFF_STATUSES = ["success", "partial", "failed", "stuck"] as const;
+export type HandoffStatus = typeof HANDOFF_STATUSES[number];
+
 /** Structured handoff produced by a sub-agent at the end of its response. */
 export interface AgentHandoff {
   type: "handoff";
-  status: "success" | "partial" | "failed";
+  status: HandoffStatus;
   summary: string;
   findings: string[];
+  /** Structured escalation reason when `status === "stuck"` (or optional escalation context). */
+  escalationReason?: string;
   nextSteps?: string[];
   confidence?: number;
   evidence?: string[];
@@ -108,7 +114,7 @@ export interface HandoffArtifact {
   description?: string;
 }
 
-const VALID_STATUSES = new Set(["success", "partial", "failed"]);
+const VALID_STATUSES = new Set<string>(HANDOFF_STATUSES);
 
 // CVE-008 FIX: JSON parsing limits
 const MAX_JSON_SIZE = 1024 * 1024;  // 1MB max JSON
@@ -116,6 +122,7 @@ const MAX_JSON_KEYS = 1000;  // Total key count limit (renamed from MAX_JSON_DEP
 const MAX_JSON_DEPTH = 20;   // Maximum nesting depth to prevent stack overflow
 const MAX_FINDINGS_COUNT = 100;
 const MAX_SUMMARY_LENGTH = 10000;
+const MAX_ESCALATION_REASON_LENGTH = 2000;
 const MAX_STRING_LENGTH = 50000;
 const MAX_FILES_COUNT = 200;
 const MAX_ARTIFACTS_COUNT = 50;
@@ -270,6 +277,13 @@ function validateHandoffShape(obj: Record<string, unknown>): string[] {
     issues.push("findings (empty)");
   } else if (obj.findings.length > MAX_FINDINGS_COUNT) {
     issues.push(`findings (too many: ${obj.findings.length})`);
+  }
+  if (obj.escalationReason !== undefined) {
+    if (typeof obj.escalationReason !== "string" || obj.escalationReason.trim().length === 0) {
+      issues.push("escalationReason");
+    } else if (obj.escalationReason.length > MAX_ESCALATION_REASON_LENGTH) {
+      issues.push("escalationReason (too long)");
+    }
   }
   if (obj.files !== undefined) {
     if (!Array.isArray(obj.files)) {
@@ -504,9 +518,13 @@ export function parseHandoff(text: string): AgentHandoff | null {
 
   return {
     type: "handoff",
-    status: obj.status as AgentHandoff["status"],
+    status: obj.status as HandoffStatus,
     summary: (obj.summary as string).trim(),
     findings: obj.findings as string[],
+    escalationReason:
+      typeof obj.escalationReason === "string"
+        ? obj.escalationReason.trim()
+        : undefined,
     nextSteps: Array.isArray(obj.nextSteps) ? obj.nextSteps as string[] : undefined,
     confidence: typeof obj.confidence === "number" ? obj.confidence : undefined,
     evidence: Array.isArray(obj.evidence) ? obj.evidence as string[] : undefined,
@@ -552,9 +570,10 @@ The handoff must be enclosed in a \`\`\`json code block and must be the LAST thi
 
 Field descriptions:
 - **type** (required): Always "handoff"
-- **status** (required): "success" (task complete), "partial" (partially complete), or "failed" (could not complete)
+- **status** (required): "success" (task complete), "partial" (partially complete), "failed" (could not complete), or "stuck" (blocked — escalate to Boss)
 - **summary** (required): Concise 2-3 sentence summary of what was accomplished
 - **findings** (required): Key discoveries, decisions, or results — at least one item
+- **escalationReason** (optional): Concise blocker description when \`status\` is \`"stuck"\` so the Boss can intervene
 - **nextSteps** (optional): What should happen next, if applicable
 - **confidence** (optional): Number 0-1 indicating your confidence in the result quality
 - **evidence** (optional): Absolute file paths that support your findings
@@ -604,11 +623,11 @@ End your response with a \`\`\`json handoff block so parent agents can parse res
 }
 \`\`\`\`
 
-Fields: **type**="handoff", **status**="success"|"partial"|"failed", **findings** required (≥1), **summary** required, **nextSteps** optional, **confidence** 0-1 optional, **evidence** optional, **files** optional, **artifacts** optional (v2 typed union: \`file\`/\`branch\`/\`url\`/\`note\`).`;
+Fields: **type**="handoff", **status**="success"|"partial"|"failed"|"stuck", **findings** required (≥1), **summary** required, **escalationReason** optional (for \`stuck\`), **nextSteps** optional, **confidence** 0-1 optional, **evidence** optional, **files** optional, **artifacts** optional (v2 typed union: \`file\`/\`branch\`/\`url\`/\`note\`).`;
 
 /** @see HANDOFF_FULL — shared JSDoc for all three variants. */
 const HANDOFF_AGGRESSIVE = `# Handoff
-End with \`\`\`json: {"type":"handoff","status":"success|partial|failed","summary":"...","findings":["..."]}`;
+End with \`\`\`json: {"type":"handoff","status":"success|partial|failed|stuck","summary":"...","findings":["..."]}`;
 
 /**
  * Build a handoff template for injection into an agent's system prompt.
@@ -633,12 +652,17 @@ export function renderHandoffForParent(handoff: AgentHandoff): string {
   const statusLabel =
     handoff.status === "success" ? "completed successfully"
     : handoff.status === "partial" ? "partially completed"
+    : handoff.status === "stuck" ? "stuck (escalated)"
     : "failed";
 
   const parts: string[] = [
     `[Handoff: ${statusLabel}]`,
     `Summary: ${handoff.summary}`,
   ];
+
+  if (handoff.escalationReason) {
+    parts.push(`Escalation Reason: ${handoff.escalationReason}`);
+  }
 
   if (handoff.findings.length > 0) {
     parts.push("Findings:");

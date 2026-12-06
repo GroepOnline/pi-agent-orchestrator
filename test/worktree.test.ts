@@ -3,7 +3,12 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanupWorktree, createWorktree, pruneWorktrees } from "../src/worktree.js";
+import {
+  cleanupWorktree,
+  createWorktree,
+  createWorktreeOrThrow,
+  pruneWorktrees,
+} from "../src/worktree.js";
 
 function initGitRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), "pi-wt-test-"));
@@ -297,6 +302,44 @@ describe("worktree", () => {
       } finally {
         rmSync(nonGit, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe("fail-closed worktree isolation", () => {
+    it("throws a descriptive error outside a git repository when failClosed is true", async () => {
+      const nonGit = mkdtempSync(join(tmpdir(), "pi-wt-fc-nongit-"));
+      try {
+        await expect(createWorktree(nonGit, "writer-1", { failClosed: true })).rejects.toThrow(
+          /not a git repository/i,
+        );
+        await expect(createWorktreeOrThrow(nonGit, "writer-1")).rejects.toThrow(
+          /isolation: "worktree"/,
+        );
+      } finally {
+        rmSync(nonGit, { recursive: true, force: true });
+      }
+    });
+
+    it("throws a descriptive error for a repository without commits when failClosed is true", async () => {
+      const emptyRepo = mkdtempSync(join(tmpdir(), "pi-wt-fc-empty-"));
+      try {
+        execFileSync("git", ["init"], { cwd: emptyRepo, stdio: "pipe" });
+        await expect(createWorktree(emptyRepo, "writer-2", { failClosed: true })).rejects.toThrow(
+          /no commits yet/i,
+        );
+        await expect(createWorktreeOrThrow(emptyRepo, "writer-2")).rejects.toThrow(
+          /isolation: "worktree"/,
+        );
+      } finally {
+        rmSync(emptyRepo, { recursive: true, force: true });
+      }
+    });
+
+    it("succeeds and returns WorktreeInfo for a valid git repository with createWorktreeOrThrow", async () => {
+      const worktree = await createWorktreeOrThrow(repoDir, "writer-ok");
+      expect(existsSync(worktree.path)).toBe(true);
+      expect(worktree.branch).toBe("pi-agent-writer-ok");
+      removeWorktree(repoDir, worktree.path);
     });
   });
 });
