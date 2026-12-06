@@ -11,5 +11,6 @@ export type DashboardRenderState = {
   selectedIndex: number;
   selectedIds: Set<string>;
   frame: number;
+  elapsedMs?: number;
   agentActivity: Map<string, AgentActivity>;
 };

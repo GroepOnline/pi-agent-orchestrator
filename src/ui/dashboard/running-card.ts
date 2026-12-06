@@ -31,10 +31,8 @@ export function renderRunningCard(
   const gap = Math.max(1, contentW - visibleWidth(left) - visibleWidth(stats));
   const description = rec.description || "No task description provided";
   const currentActivity = activityText(rec, activity);
-  // The activity gutter breathes on the same clock phase as the spinner, so the
-  // card has a heartbeat instead of a static bar. `state.frame` is sampled at
-  // the paint cadence; multiplying recovers the elapsed wall time.
-  const tone = breatheTone(state.frame * MOTION.budget.dashboardPaint, MOTION.duration.breathe);
+  // Use elapsed clock time so cadence changes do not speed up the gutter.
+  const tone = breatheTone(state.elapsedMs ?? 0, MOTION.duration.breathe);
   const breathing = tone >= MOTION.amplitude.breatheTones - 1;
   const activityGlyph = rec.status === "running" && breathing ? `${th.accent}┊${th.reset}` : `${th.dim}┊${th.reset}`;
   const background = selected ? (th.bgSelected || th.bgCard || "") : (th.bgCard || "");

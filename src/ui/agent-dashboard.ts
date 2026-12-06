@@ -232,7 +232,8 @@ export class AgentDashboard implements Component {
     // paced paints while they are on screen — otherwise they freeze at idle.
     const wantsMotionPaint =
       this.hasRunningAgents() ||
-      this.topViewMode ||
+      (this.topViewMode && this.agents.length > 0
+        && !this.showHelp && !this.showPerf && !this.showTree) ||
       (this.showSchedules && Boolean(this.options.scheduler?.isActive()));
     if (this.dirty || (wantsMotionPaint && this.paintPacer.due(Date.now()))) {
       this.requestRender();
@@ -849,12 +850,13 @@ export class AgentDashboard implements Component {
   // Render
   // ════════════════════════════════════════════════════════════════
 
-  private renderState(frame = this.currentFrame()): DashboardRenderState {
+  private renderState(now: number): DashboardRenderState {
     return {
       agents: this.agents,
       selectedIndex: this.selectedIndex,
       selectedIds: this.selectedIds,
-      frame,
+      frame: this.currentFrame(now),
+      elapsedMs: Math.max(0, now - this.motionAnchor),
       agentActivity: this.options.agentActivity,
     };
   }
@@ -883,8 +885,8 @@ export class AgentDashboard implements Component {
     const safeWidth = Math.max(60, Math.min(requestedWidth, terminalCols - 2));
     const innerW = Math.max(1, safeWidth - 4);
 
-    const frame = this.currentFrame();
-    const state = this.renderState(frame);
+    const state = this.renderState(Date.now());
+    const { frame } = state;
     const lines = renderDashboardHeader(safeWidth, th, box, state, this.options.manager);
 
     if (this.showTree) {
