@@ -363,6 +363,61 @@ describe("orchestration-dispatch integration — Agent tool end-to-end", () => {
     expect(computeDispatchHistogram().bySource.explicit - beforeHist.bySource.explicit).toBe(1);
   });
 
+  it("omits options.model when the Agent call has no explicit model", async () => {
+    setOrchestrationMode("single");
+    installRunAgentMock("done");
+    const parentModel = { provider: "test", id: "parent-model" };
+
+    const { ctx, piCtx } = buildToolContext();
+    piCtx.model = parentModel;
+    const tool = createAgentTool(ctx);
+
+    await tool.execute!(
+      "call-id",
+      {
+        subagent_type: "general-purpose",
+        prompt: "fix typo",
+        description: "fix typo",
+      } as AgentToolParams,
+      undefined,
+      undefined,
+      piCtx,
+    );
+
+    expect(vi.mocked(runAgent).mock.calls[0]?.[3].model).toBeUndefined();
+  });
+
+  it("passes an explicitly resolved Agent model as options.model", async () => {
+    setOrchestrationMode("single");
+    installRunAgentMock("done");
+    const parentModel = { provider: "test", id: "parent-model" };
+    const explicitModel = { provider: "test", id: "explicit-model" };
+
+    const { ctx, piCtx } = buildToolContext();
+    piCtx.model = parentModel;
+    piCtx.modelRegistry = {
+      getAvailable: () => [parentModel, explicitModel],
+      find: (provider: string, modelId: string) =>
+        provider === "test" && modelId === "explicit-model" ? explicitModel : undefined,
+    };
+    const tool = createAgentTool(ctx);
+
+    await tool.execute!(
+      "call-id",
+      {
+        subagent_type: "general-purpose",
+        prompt: "fix typo",
+        description: "fix typo",
+        model: "test/explicit-model",
+      } as AgentToolParams,
+      undefined,
+      undefined,
+      piCtx,
+    );
+
+    expect(vi.mocked(runAgent).mock.calls[0]?.[3].model).toBe(explicitModel);
+  });
+
   it("auto mode routes a planner-style prompt to crew", async () => {
     setOrchestrationMode("auto");
     const tally = installRunAgentMock(["p", "e", "r"]);

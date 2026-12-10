@@ -35,6 +35,11 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
 
 vi.mock("../src/settings.js", () => ({
   loadSettings: loadSettingsMock,
+  resolveRoleModel: (settings: Record<string, string | undefined> | undefined, role: "boss" | "worker" | "validator") => {
+    if (!settings) return undefined;
+    if (role === "validator") return settings.validatorModel;
+    return settings[`${role}Model`] ?? settings.subagentModel;
+  },
 }));
 
 vi.mock("../src/agent-types.js", () => ({
@@ -558,6 +563,69 @@ describe("agent-runner final output capture", () => {
     const result = await resumeAgent(session, "Continue");
 
     expect(result).toBe("RESUMED");
+  });
+
+  it("uses the configured workerModel for a general-purpose agent when no explicit model is pinned", async () => {
+    const { session } = createSession("DONE");
+    createAgentSession.mockResolvedValue({ session });
+    const hydrogenModel = { provider: "google", id: "gemini-4-hydrogen" };
+    loadSettingsMock.mockReturnValue({ workerModel: "google/gemini-4-hydrogen" });
+    (ctx.modelRegistry.find as ReturnType<typeof vi.fn>).mockImplementation(
+      (provider: string, modelId: string) =>
+        provider === "google" && modelId === "gemini-4-hydrogen" ? hydrogenModel : undefined,
+    );
+    (ctx.modelRegistry.getAvailable as ReturnType<typeof vi.fn>).mockReturnValue([hydrogenModel, ctx.model]);
+
+    try {
+      await runAgent(ctx, "general-purpose", "do work", { pi });
+
+      expect(createAgentSession.mock.calls[0]?.[0].model).toBe(hydrogenModel);
+    } finally {
+      (ctx.modelRegistry.find as ReturnType<typeof vi.fn>).mockReset();
+      (ctx.modelRegistry.getAvailable as ReturnType<typeof vi.fn>).mockReturnValue([]);
+    }
+  });
+
+  it("passes the configured project validatorModel into adversarial validator sessions", async () => {
+    const validationPass = `\`\`\`json\n${JSON.stringify({ overallPassed: true, summary: "good" })}\n\`\`\``;
+    const { session } = createSession(validationPass);
+    createAgentSession.mockResolvedValue({ session });
+    const neonModel = { provider: "google", id: "gemini-4-neon" };
+    const baseConfig = {
+      name: "Explore",
+      description: "Explore",
+      builtinToolNames: ["read"],
+      extensions: false,
+      skills: false,
+      systemPrompt: "You are Explore.",
+      promptMode: "replace" as const,
+      inheritContext: false,
+      runInBackground: false,
+      isolated: false,
+    };
+    vi.mocked(getAgentConfig).mockImplementation((type) => ({
+      ...baseConfig,
+      name: type,
+      validators: [{ agentId: "validator-agent", criteria: ["is correct"] }],
+    }) as ReturnType<typeof getAgentConfig>);
+    loadSettingsMock.mockReturnValue({ validatorModel: "google/gemini-4-neon" });
+    (ctx.modelRegistry.find as ReturnType<typeof vi.fn>).mockImplementation(
+      (provider: string, modelId: string) =>
+        provider === "google" && modelId === "gemini-4-neon" ? neonModel : undefined,
+    );
+    (ctx.modelRegistry.getAvailable as ReturnType<typeof vi.fn>).mockReturnValue([neonModel, ctx.model]);
+
+    try {
+      await runAgent(ctx, "general-purpose", "do work", { pi });
+
+      expect(createAgentSession).toHaveBeenCalledTimes(2);
+      expect(createAgentSession.mock.calls[1]?.[0].model).toBe(neonModel);
+    } finally {
+      vi.mocked(getAgentConfig).mockReset();
+      vi.mocked(getAgentConfig).mockReturnValue(baseConfig as ReturnType<typeof getAgentConfig>);
+      (ctx.modelRegistry.find as ReturnType<typeof vi.fn>).mockReset();
+      (ctx.modelRegistry.getAvailable as ReturnType<typeof vi.fn>).mockReturnValue([]);
+    }
   });
 
   it("sets the agent name as session name before binding extensions", async () => {

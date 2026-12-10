@@ -657,8 +657,11 @@ Guidelines:
 
       const resolvedConfig = resolveAgentInvocationConfig(customConfig, params);
 
-      // Explicit tool-call model/thinking values override agent-profile defaults.
-      let model = piCtx.model;
+      // Explicit tool-call and agent-profile model values override the
+      // runner's configured/default selection. Leaving this undefined is
+      // significant: it lets role-tiered settings apply instead of making the
+      // parent model look like a caller-pinned override.
+      let model: typeof piCtx.model;
       if (resolvedConfig.modelInput) {
         const resolvedModel = resolveModel(resolvedConfig.modelInput, piCtx.modelRegistry);
         if (typeof resolvedModel === "string") {

@@ -346,18 +346,12 @@ async function promptWithCircuitBreaker(
 // Model Resolution
 // ============================================================================
 
-let _cachedRegistry: unknown = null;
-let _cachedKeys: Set<string> | null = null;
-
 function getAvailableKeys(
   registry: { getAvailable?(): Model<Api>[] },
 ): Set<string> | undefined {
-  if (registry === _cachedRegistry && _cachedKeys) return _cachedKeys;
   const available = registry.getAvailable?.();
   if (!available) return undefined;
-  _cachedKeys = new Set(available.map((m) => `${m.provider}/${m.id}`));
-  _cachedRegistry = registry;
-  return _cachedKeys;
+  return new Set(available.map((m) => `${m.provider}/${m.id}`));
 }
 
 /**
@@ -635,7 +629,7 @@ export async function runAgent(
   // Early exit: check level limit
   const currentLevel = options.currentLevel ?? 0;
   const depthLimit = options.levelLimit ?? 5;
-  if (currentLevel >= depthLimit) {
+  if (currentLevel > depthLimit) {
     throw new AgentRunnerError(
       `Max agent depth reached (${currentLevel}/${depthLimit})`,
       "depth_exceeded",

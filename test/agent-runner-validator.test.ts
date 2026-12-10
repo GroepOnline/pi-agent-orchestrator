@@ -296,14 +296,29 @@ describe("runAdversarialValidation", () => {
     expect(runAgent.mock.calls[0][3].model).toBe(neonModel);
   });
 
-  it("falls back to deps.model when validatorModelSetting is unavailable in registry", () => {
+  it("falls back to deps.model when validatorModelSetting is missing from the registry", () => {
     const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
     const ctxWithEmptyRegistry = {
-      modelRegistry: { find: () => ({ provider: "google", id: "gemini-4-neon" }), getAvailable: () => [] },
+      modelRegistry: { find: () => undefined, getAvailable: () => [] },
     } as unknown as ExtensionContext;
 
     expect(
       resolveValidatorModel(ctxWithEmptyRegistry, {
+        model: workerModel,
+        validatorModelSetting: "google/gemini-4-neon",
+      }),
+    ).toBe(workerModel);
+  });
+
+  it("falls back to deps.model when the registry hit is not available", () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;
+    const ctxWithUnavailableRegistryHit = {
+      modelRegistry: { find: () => neonModel, getAvailable: () => [] },
+    } as unknown as ExtensionContext;
+
+    expect(
+      resolveValidatorModel(ctxWithUnavailableRegistryHit, {
         model: workerModel,
         validatorModelSetting: "google/gemini-4-neon",
       }),
