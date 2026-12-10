@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentManager } from "../src/agent-manager.js";
+import { registerAgents } from "../src/agent-types.js";
 import type { AgentRecord } from "../src/types.js";
 
 vi.mock("../src/agent-runner.js", () => ({
@@ -37,6 +38,41 @@ const resolvedRun = () =>
     aborted: false,
     steered: false,
   });
+
+
+describe("AgentManager — disabled agent types", () => {
+  let manager: AgentManager;
+
+  afterEach(() => {
+    manager?.dispose();
+    registerAgents(new Map());
+  });
+
+  it("rejects a disabled registered type instead of spawning through fallback", () => {
+    registerAgents(new Map([["badrole", {
+      name: "badrole",
+      description: "Invalid custom agent",
+      builtinToolNames: ["read"],
+      extensions: false,
+      skills: false,
+      systemPrompt: "Custom prompt must not execute.",
+      promptMode: "replace",
+      inheritContext: false,
+      runInBackground: false,
+      isolated: false,
+      enabled: false,
+    }]]));
+    manager = new AgentManager();
+    resolvedRun();
+
+    expect(() => manager.spawn(mockPi, mockCtx, "badrole", "test", {
+      description: "test",
+      isBackground: true,
+    })).toThrow('Agent type "badrole" is disabled');
+    expect(manager.listAgents()).toEqual([]);
+    expect(runAgent).not.toHaveBeenCalled();
+  });
+});
 
 describe("AgentManager — Bug 1 race condition (resultConsumed vs onComplete)", () => {
   let manager: AgentManager;

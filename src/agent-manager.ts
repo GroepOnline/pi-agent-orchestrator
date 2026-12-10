@@ -15,7 +15,7 @@ export const activeAgentStorage = new AsyncLocalStorage<string>();
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AgentRunnerError, resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
-import { getConfig } from "./agent-types.js";
+import { getAgentConfig, getConfig } from "./agent-types.js";
 import type { CompactionSnapshot } from "./compaction-snapshot.js";
 import { type HookRegistry } from "./hooks.js";
 import { outcomeFromRunnerErrorCode, totalTokens } from "./spend.js";
@@ -336,6 +336,11 @@ export class AgentManager {
     prompt: string,
     options: SpawnOptions,
   ): string {
+    const agentConfig = getAgentConfig(type);
+    if (agentConfig?.enabled === false) {
+      throw new Error(`Agent type "${type}" is disabled`);
+    }
+
     const maxAgents = this.sessionLimits.maxAgentsPerSession;
     if (maxAgents !== undefined && this.sessionUsage.spawnedAgents >= maxAgents) {
       throw new Error(`Session agent limit reached (${this.sessionUsage.spawnedAgents}/${maxAgents})`);
