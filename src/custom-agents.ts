@@ -154,7 +154,7 @@ async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source
       extensions: parseInheritField(fm.extensions ?? fm.inherit_extensions),
       skills: parseInheritField(fm.skills ?? fm.inherit_skills),
       model: parseString(fm.model),
-      modelRole: fm.model_role === "boss" || fm.model_role === "worker" ? fm.model_role : undefined,
+      modelRole: parseModelRole(fm.model_role),
       thinking: parseThinkingLevel(parseString(fm.thinking)),
       maxTurns: parseNonNegativeInt(fm.max_turns),
       systemPrompt: body.trim(),
@@ -206,6 +206,14 @@ async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source
 }
 
 // ---- Field Parsers ----
+
+function parseModelRole(value: unknown): "boss" | "worker" | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value === "boss" || value === "worker") return value;
+  throw new Error(
+    `Invalid model_role value: ${JSON.stringify(value)}. Expected "boss" or "worker".`,
+  );
+}
 
 /**
  * Parse a boolean from frontmatter that may be a native boolean OR a string.
