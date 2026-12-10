@@ -899,6 +899,22 @@ describe("role-tiered model settings (bossModel, workerModel, validatorModel)", 
     });
   });
 
+  it("clears a project role-model override while preserving the global default", () => {
+    writeFileSync(
+      join(globalDir, "subagents.json"),
+      JSON.stringify({ workerModel: "google/global-worker" }),
+      "utf-8",
+    );
+    saveSettings({ workerModel: "google/project-worker" }, projectDir);
+    expect(loadSettings(projectDir).workerModel).toBe("google/project-worker");
+
+    saveAndEmitChanged({ workerModel: undefined }, "Reset", vi.fn(), projectDir);
+
+    const projectRaw = JSON.parse(readFileSync(join(projectDir, ".pi", "subagents.json"), "utf-8"));
+    expect(Object.hasOwn(projectRaw, "workerModel")).toBe(false);
+    expect(loadSettings(projectDir).workerModel).toBe("google/global-worker");
+  });
+
   it("resolveRoleModel prefers role-specific override and falls back to subagentModel", () => {
     const tiered = {
       subagentModel: "anthropic/claude-haiku-4-5",

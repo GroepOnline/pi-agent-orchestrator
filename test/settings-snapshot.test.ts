@@ -254,6 +254,31 @@ describe("buildSettingsSnapshot — call-count invariants", () => {
   });
 });
 
+// ── Role model overrides ────────────────────────────────────────────────
+
+describe("buildSettingsSnapshot — role model overrides", () => {
+  it("includes boss, worker, and validator model overrides when passed", () => {
+    const snapshot = buildSettingsSnapshot(asManager(makeManager()), makeGetters(), {
+      bossModel: "google/gemini-4-neon",
+      workerModel: "google/gemini-4-hydrogen",
+      validatorModel: "google/gemini-4-neon",
+    });
+
+    expect(snapshot.bossModel).toBe("google/gemini-4-neon");
+    expect(snapshot.workerModel).toBe("google/gemini-4-hydrogen");
+    expect(snapshot.validatorModel).toBe("google/gemini-4-neon");
+  });
+
+  it("keeps an explicit undefined role key so a project reset is persisted", () => {
+    const snapshot = buildSettingsSnapshot(asManager(makeManager()), makeGetters(), {
+      workerModel: undefined,
+    });
+
+    expect(Object.hasOwn(snapshot, "workerModel")).toBe(true);
+    expect(snapshot.workerModel).toBeUndefined();
+  });
+});
+
 // ── Shape ───────────────────────────────────────────────────────────────
 
 describe("buildSettingsSnapshot — snapshot shape", () => {

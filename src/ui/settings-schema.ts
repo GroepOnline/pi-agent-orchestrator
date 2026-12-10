@@ -57,13 +57,16 @@ function roleModelEntry(id: keyof ModelOverrides, name: string): SettingEntry {
     id,
     label: (deps) => `${name} (current: ${deps.modelOverrides?.[id] ?? "default"})`,
     edit: async (ctx, deps) => {
-      const value = await ctx.ui.input(`${name} (provider/modelId, inherit, or default)`, deps.modelOverrides?.[id] ?? "default");
+      const value = (await ctx.ui.input(`${name} (provider/modelId, inherit, or default)`, deps.modelOverrides?.[id] ?? "default"))?.trim();
       if (!value) return;
       if (value !== "default" && !isValidSubagentModel(value)) {
         ctx.ui.notify("Enter provider/modelId, inherit, or default.", "warning");
         return;
       }
-      deps.notifyApplied(ctx, `${name} set to ${value}`, { [id]: value === "default" ? undefined : value });
+      const message = value === "default"
+        ? `${name} project override cleared; any global default still applies`
+        : `${name} set to ${value}`;
+      deps.notifyApplied(ctx, message, { [id]: value === "default" ? undefined : value });
     },
   };
 }
