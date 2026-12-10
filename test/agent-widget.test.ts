@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRecord } from "../src/types.js";
-import type { AgentActivity } from "../src/ui/agent-ui-types.js";
+import type { AgentActivity, UICtx } from "../src/ui/agent-ui-types.js";
 import type { Theme } from "../src/ui/theme.js";
 
 // ── Mock AgentManager ─────────────────────────────────────────────────────────
@@ -21,8 +21,8 @@ class MockAgentManager {
 
 function createMockUiCtx() {
   return {
-    setWidget: vi.fn(),
-    setStatus: vi.fn(),
+    setWidget: vi.fn<UICtx["setWidget"]>(),
+    setStatus: vi.fn<UICtx["setStatus"]>(),
   };
 }
 
@@ -411,7 +411,8 @@ describe("AgentWidget — adaptive refresh interval", () => {
     widget.ensureTimer();
     widget.update();
 
-    const factory = uiCtx.setWidget.mock.calls[0]?.[1] as any;
+    const factory = uiCtx.setWidget.mock.calls[0]?.[1];
+    if (!factory) throw new Error("widget factory missing");
     const tui = { requestRender: vi.fn(), terminal: { columns: 120 } };
     const component = factory(tui, testTheme);
 
