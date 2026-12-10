@@ -14,7 +14,7 @@ The v2 dashboard rewrite has shipped. Files under `docs/handoff/v2-refactor/` ar
 ## Adding built-in agents or settings
 
 - New agent type: update `src/default-agents.ts` + `test/default-agents.test.ts` + `README.md`.
-- New menu-editable setting: add one descriptor in `src/ui/settings-schema.ts` (`buildSettingEntries`; `persist: false` for session-only), then update `src/settings.ts` (interface + sanitize), `buildSettingsSnapshot` in `output-handler.ts`, and `docs/api-reference.md`.
+- New menu-editable setting: add one descriptor in `src/ui/settings-schema.ts` (`buildSettingEntries`; `persist: false` for session-only), then update `src/settings.ts` (interface + sanitize) if it persists. For persistent snapshot-visible settings, update `buildSettingsSnapshot` in `src/ui/settings-snapshot.ts`, and update `docs/api-reference.md`.
 
 ## Common mistakes
 
@@ -23,15 +23,19 @@ The v2 dashboard rewrite has shipped. Files under `docs/handoff/v2-refactor/` ar
 3. **Type-only imports:** Use `import type { Foo }` when all imports from a module are types; use inline `import { type Foo, bar }` when mixing types and values.
 4. **Host platform deps (`@earendil-works/pi-*`):**
    - Category A (`@earendil-works/pi-tui`): never import directly; mirror types locally in `src/ui/tui-shim.ts`.
-   - Category B (`@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core`): use `import type` directly at call sites.
+   - Category B (`@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core`): use `import type` for type-only imports; use explicit runtime imports for required host bindings such as `defineTool`, `getAgentDir`, and `parseFrontmatter`.
    - Category C (`@groeponline/context-mode`): optional peer gated behind dynamic feature detection in `src/context-mode-bridge.ts`.
-5. **Windows schedule tests:** `test/schedule.test.ts` and `test/schedule-store.test.ts` are known-flaky on Windows temp-dir races (`continue-on-error` in CI).
+5. **Windows schedule tests:** `test/schedule.test.ts` and `test/schedule-store.test.ts` are known-flaky on Windows temp-dir races; Windows is excluded from the compatibility matrix rather than covered by `continue-on-error`.
 6. **Biome config:** ESLint/Prettier are removed; Biome formatter is disabled (`biome.json`), double quotes are enforced (`npm run lint` / `npm run lint:fix`).
 7. **Test mocks:** Avoid `as any` on `AgentRecord` and similar types; copy full shapes from `src/types.ts`. Test files live in `test/*.test.ts` (Vitest).
 8. **Benchmarks:** Assert with `expect(elapsed).toBeLessThan(threshold)` instead of `console.log` + `toContain`.
 9. **Settings persistence:** Persist to `.pi/subagents.json` (project) or `$PI_CODING_AGENT_DIR/subagents.json` (global), not `package.json` or `.pi/subagent-settings.json`.
 10. **Map/Set order:** Rely on insertion order for deterministic UI output; do not sort agent lists.
 11. **Conventional commits:** `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` (no `feat!`; use `BREAKING CHANGE:` footer).
+
+## Compound Engineering overlay
+
+Keep the repo overlay CLI-portable. The native Cursor plugin is Cursor-only fallback and Pi never enables it (`.compound-engineering/README.md`, `.cursor/settings.json`).
 
 ## Architecture map
 
@@ -47,6 +51,6 @@ See `docs/architecture.md` and `docs/api-reference.md` for full details.
 
 - Environment: `.cursor/environment.json`, `.cursor/Dockerfile` (`node:22.22.3-bookworm`, keep in sync with `.nvmrc` and `package.json` `engines.node`).
 - Cloud scripts: `bash scripts/cursor-cloud-install.sh`, `npm run verify:cloud`, `bash scripts/cursor-cloud-smoke.sh`, `bash scripts/cursor-cloud-artifacts.sh` (never use `npm run screenshots` for review artifacts — it overwrites tracked `docs/images/dashboard_preview.svg`).
-- Merge readiness: branch-protection required checks are `Required CI gate` (includes `dependency-review`) and `Quality gate`; Super-Linter `Lint Code Base` / `VALIDATE_TRIVY` are advisory.
+- Merge readiness: branch-protection required checks are `Required CI gate` (includes `dependency-review`) and `Quality gate`; Super-Linter `Lint Code Base` is advisory.
 - Package publishes to npmjs.org (`@groeponline/pi-agent-orchestrator`); on hosts where `~/.npmrc` scopes `@groeponline` to GitHub Packages, pass `--@groeponline:registry=https://registry.npmjs.org`.
 - Showcase media lives in sibling repo `GroepOnline/pi-agent-orchestrator-assets` (`npm run assets:link` or `ORCHESTRATOR_MEDIA_DIR`).
