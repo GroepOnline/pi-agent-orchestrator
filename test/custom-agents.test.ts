@@ -181,14 +181,23 @@ Max thinking.`);
     expect(result.get("maxthink")!.thinking).toBe("max");
   });
 
-  it("rejects an unrecognized model_role instead of silently ignoring it", async () => {
+  it("disables only an agent with an unrecognized model_role", async () => {
     writeAgent("badrole", `---
 model_role: Worker
 ---
 
 Bad role.`);
+    writeAgent("goodrole", `---
+model_role: worker
+---
 
-    await expect(loadCustomAgents(tmpDir)).rejects.toThrow(/model_role/);
+Good role.`);
+
+    const result = await loadCustomAgents(tmpDir);
+    expect(result.get("badrole")!.enabled).toBe(false);
+    expect(result.get("badrole")!.modelRole).toBeUndefined();
+    expect(result.get("goodrole")!.enabled).toBe(true);
+    expect(result.get("goodrole")!.modelRole).toBe("worker");
   });
 
   it("loads valid boss and worker model roles", async () => {
