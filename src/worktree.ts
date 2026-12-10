@@ -9,6 +9,7 @@
 import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -124,6 +125,9 @@ export async function createWorktree(
     return { path: worktreePath, branch };
   } catch (error) {
     await removeWorktree(cwd, worktreePath);
+    if (existsSync(worktreePath)) {
+      await rm(worktreePath, { recursive: true, force: true });
+    }
     if (failClosed) {
       throw new Error(
         `Cannot run with isolation: "worktree" — \`git worktree add\` failed: ${formatCleanupError(error)}. Fix git worktree state or omit \`isolation\`.`,

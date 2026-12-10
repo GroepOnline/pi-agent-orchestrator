@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -97,6 +97,36 @@ describe("worktree", () => {
       } finally {
         rmSync(emptyRepo, { recursive: true, force: true });
       }
+    });
+
+    it("removes a partial directory when git worktree add fails", async () => {
+      const stubDir = mkdtempSync(join(tmpdir(), "pi-wt-git-stub-"));
+      const markerPath = join(stubDir, "partial-path");
+      const realGit = execFileSync("which", ["git"], { stdio: "pipe" }).toString().trim();
+      writeFileSync(
+        join(stubDir, "git"),
+        `#!/bin/sh
+if [ "$1" = "worktree" ] && [ "$2" = "add" ]; then
+  mkdir -p "$4"
+  printf '%s' "$4" > "${markerPath}"
+  exit 1
+fi
+exec "${realGit}" "$@"
+`,
+        { mode: 0o755 },
+      );
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${stubDir}:${originalPath}`;
+
+      try {
+        expect(await createWorktree(repoDir, "partial-add")).toBeUndefined();
+      } finally {
+        process.env.PATH = originalPath;
+      }
+
+      const partialPath = readFileSync(markerPath, "utf8");
+      expect(existsSync(partialPath)).toBe(false);
+      rmSync(stubDir, { recursive: true, force: true });
     });
 
     it("uses unique paths for concurrent worktrees", async () => {
