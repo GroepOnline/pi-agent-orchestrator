@@ -26,7 +26,7 @@
     "promo:all": "npm run promo:data && npm run promo:banner && npm run promo:social && npm run promo:architecture && npm run promo:film && npm run promo:tour"
   },
   "dependencies": {
-    "@remotion/cli": "4.0.487",
+    "@remotion/cli": "4.0.549",
     "@remotion/google-fonts": "4.0.487",
     "ansi-to-html": "0.7.2",
     "react": "19.2.7",
