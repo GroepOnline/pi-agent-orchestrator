@@ -310,6 +310,36 @@ describe("runAdversarialValidation", () => {
     ).toBe(workerModel);
   });
 
+
+  it("notifies once per context for each unavailable validator model", () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const notify = vi.fn();
+    const ctxWithUi = {
+      hasUI: true,
+      ui: { notify },
+      modelRegistry: { find: () => undefined, getAvailable: () => [] },
+    } as unknown as ExtensionContext;
+    const deps = {
+      model: workerModel,
+      validatorModelSetting: "google/missing-validator",
+    };
+
+    expect(resolveValidatorModel(ctxWithUi, deps)).toBe(workerModel);
+    expect(resolveValidatorModel(ctxWithUi, deps)).toBe(workerModel);
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    resolveValidatorModel(ctxWithUi, { ...deps, validatorModelSetting: "google/other-missing" });
+    expect(notify).toHaveBeenCalledTimes(2);
+
+    const otherCtx = {
+      hasUI: true,
+      ui: { notify },
+      modelRegistry: { find: () => undefined, getAvailable: () => [] },
+    } as unknown as ExtensionContext;
+    resolveValidatorModel(otherCtx, deps);
+    expect(notify).toHaveBeenCalledTimes(3);
+  });
+
   it("falls back to deps.model when the registry hit is not available", () => {
     const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
     const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;

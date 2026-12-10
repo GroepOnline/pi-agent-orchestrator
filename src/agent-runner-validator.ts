@@ -111,6 +111,20 @@ export interface ValidationOutput {
 
 const VALIDATION_MAX_RETRIES = 2;
 
+const unavailableValidatorWarnings = new WeakMap<ExtensionContext, Set<string>>();
+
+function notifyUnavailableValidatorOnce(ctx: ExtensionContext, configured: string): void {
+  let warned = unavailableValidatorWarnings.get(ctx);
+  if (!warned) {
+    warned = new Set();
+    unavailableValidatorWarnings.set(ctx, warned);
+  }
+  if (warned.has(configured)) return;
+  warned.add(configured);
+  ctx.ui.notify(`Validator model ${configured} is unavailable. Using the default validation model.`, "warning");
+}
+
+
 /**
  * Resolve the model used for adversarial validators.
  * Precedence:
@@ -146,7 +160,7 @@ export function resolveValidatorModel(
 
   logger.warn("Configured validator model is unavailable; using the default validation model", { configured });
   if (ctx?.hasUI) {
-    ctx.ui.notify(`Validator model ${configured} is unavailable. Using the default validation model.`, "warning");
+    notifyUnavailableValidatorOnce(ctx, configured);
   }
   return deps.model;
 }
