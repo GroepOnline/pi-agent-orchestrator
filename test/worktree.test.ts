@@ -99,7 +99,7 @@ describe("worktree", () => {
       }
     });
 
-    it("removes a partial directory when git worktree add fails", async () => {
+    it.skipIf(process.platform === "win32")("removes a partial directory when git worktree add fails", async () => {
       const stubDir = mkdtempSync(join(tmpdir(), "pi-wt-git-stub-"));
       const markerPath = join(stubDir, "partial-path");
       const realGit = execFileSync("which", ["git"], { stdio: "pipe" }).toString().trim();

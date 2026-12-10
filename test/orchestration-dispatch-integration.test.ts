@@ -384,7 +384,8 @@ describe("orchestration-dispatch integration — Agent tool end-to-end", () => {
       piCtx,
     );
 
-    expect(vi.mocked(runAgent).mock.calls[0]?.[3].model).toBeUndefined();
+    expect(vi.mocked(runAgent)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runAgent).mock.calls[0][3].model).toBeUndefined();
   });
 
   it("passes an explicitly resolved Agent model as options.model", async () => {

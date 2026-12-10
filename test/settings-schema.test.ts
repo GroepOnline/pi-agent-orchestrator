@@ -53,4 +53,27 @@ describe("role model settings entries", () => {
       { workerModel: undefined },
     );
   });
+
+  it("rejects a role model without provider/modelId", async () => {
+    const ctx = inputCtx("gemini-4-hydrogen");
+    const settingsDeps = deps();
+
+    await roleEntry("workerModel").edit(ctx as never, settingsDeps);
+
+    expect(ctx.ui.notify).toHaveBeenCalledWith("Enter provider/modelId, inherit, or default.", "warning");
+    expect(settingsDeps.notifyApplied).not.toHaveBeenCalled();
+  });
+
+  it("stores inherit as an explicit role model fallback", async () => {
+    const ctx = inputCtx("inherit");
+    const settingsDeps = deps();
+
+    await roleEntry("workerModel").edit(ctx as never, settingsDeps);
+
+    expect(settingsDeps.notifyApplied).toHaveBeenCalledWith(
+      ctx,
+      "Worker model set to inherit",
+      { workerModel: "inherit" },
+    );
+  });
 });
