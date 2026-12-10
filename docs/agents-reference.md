@@ -35,7 +35,7 @@ The v2 dashboard rewrite has shipped. Files under `docs/handoff/v2-refactor/` ar
 
 ## Compound Engineering overlay
 
-Keep the repo overlay CLI-portable. The native Cursor plugin is Cursor-only fallback and Pi never enables it (`.compound-engineering/README.md`, `.cursor/settings.json`).
+Keep the repo overlay CLI-portable. The native Cursor plugin is Cursor-only fallback when this overlay is absent; Pi never enables it, never spawns `cursor-agent`, and never copies Cursor Task slugs such as `cursor-grok-*` (`.compound-engineering/README.md`, `.cursor/settings.json`).
 
 ## Architecture map
 
