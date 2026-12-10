@@ -107,8 +107,12 @@ describe("worktree", () => {
         join(stubDir, "git"),
         `#!/bin/sh
 if [ "$1" = "worktree" ] && [ "$2" = "add" ]; then
-  mkdir -p "$4"
+  if [ ! -d "$4" ]; then
+    printf '%s' missing > "${markerPath}"
+    exit 1
+  fi
   printf '%s' "$4" > "${markerPath}"
+  printf '%s' partial > "$4/partial"
   exit 1
 fi
 exec "${realGit}" "$@"
@@ -125,6 +129,8 @@ exec "${realGit}" "$@"
       }
 
       const partialPath = readFileSync(markerPath, "utf8");
+      expect(partialPath).not.toBe("missing");
+      expect(resolve(partialPath).startsWith(resolve(tmpdir()))).toBe(true);
       expect(existsSync(partialPath)).toBe(false);
       rmSync(stubDir, { recursive: true, force: true });
     });

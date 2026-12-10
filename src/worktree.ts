@@ -7,9 +7,8 @@
  */
 
 import { execFile as execFileCb } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -113,11 +112,23 @@ export async function createWorktree(
 
   const safeId = sanitizeAgentId(agentId);
   const branch = `pi-agent-${safeId}`;
-  const suffix = randomUUID().slice(0, 8);
-  const worktreePath = join(tmpdir(), `pi-agent-${safeId}-${suffix}`);
+  let worktreePath: string;
+  try {
+    worktreePath = await mkdtemp(join(tmpdir(), `pi-agent-${safeId}-`));
+  } catch (error) {
+    if (failClosed) {
+      throw new Error(
+        `Cannot run with isolation: "worktree" — temporary worktree directory could not be created: ${formatCleanupError(error)}.`,
+        { cause: error },
+      );
+    }
+    return undefined;
+  }
 
   try {
-    // Create detached worktree at HEAD
+    // Create detached worktree at HEAD. The directory already exists as an
+    // atomically created empty temporary directory owned by this process, so
+    // failure cleanup can never remove a pre-existing foreign directory.
     await execFileAsync("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
       cwd,
       timeout: 30000,
