@@ -60,8 +60,10 @@ Hooks are opt-in after install: run `npm run setup:hooks`. The pre-commit hook r
 
 ## Cursor Cloud & release notes
 
-- Environment: `.cursor/environment.json`, `.cursor/Dockerfile` (`node:22.22.3-bookworm`, keep in sync with `.nvmrc` and `package.json` `engines.node`).
-- Cloud scripts: `bash scripts/cursor-cloud-install.sh`, `npm run verify:cloud`, `bash scripts/cursor-cloud-smoke.sh`, `bash scripts/cursor-cloud-artifacts.sh` (never use `npm run screenshots` for review artifacts — it overwrites tracked `docs/images/dashboard_preview.svg`).
+- Environment: `.cursor/environment.json`, `.cursor/Dockerfile` (`node:22.22.3-bookworm`, keep the Dockerfile tag+digest, `.nvmrc`, and `package.json` `engines.node` in sync). Treat `.nvmrc` as the minimum: accept compliant ambient Node and install the exact version only when ambient Node is missing or older; do not hardcode NVM or daemon paths.
+- The Dockerfile and install path keep system packages and `google-chrome-stable` current for computer-use verification.
+- The Pi CLI is installed globally and re-aligned to the locked host version. The credential-free host smoke is `pi --mode rpc --no-session -e ./dist/index.js` and proves the built extension loads without a model API key.
+- Cloud scripts: `bash scripts/cursor-cloud-install.sh`, `npm run verify:cloud`, `bash scripts/cursor-cloud-smoke.sh`, `bash scripts/cursor-cloud-artifacts.sh` (never use `npm run screenshots` for review artifacts — it overwrites tracked `docs/images/dashboard_preview.svg`). Artifact generation must leave a clean working tree.
 - Merge readiness: branch-protection required checks are `Required CI gate` (includes `dependency-review`) and `Quality gate`; Super-Linter `Lint Code Base` is advisory.
 - Package publishes to npmjs.org (`@groeponline/pi-agent-orchestrator`); on hosts where `~/.npmrc` scopes `@groeponline` to GitHub Packages, pass `--@groeponline:registry=https://registry.npmjs.org`.
 - Showcase media lives in sibling repo `GroepOnline/pi-agent-orchestrator-assets` (`npm run assets:link` or `ORCHESTRATOR_MEDIA_DIR`).
