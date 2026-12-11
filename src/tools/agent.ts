@@ -679,7 +679,10 @@ Guidelines:
       const isolated = resolvedConfig.isolated;
       const isolation = resolvedConfig.isolation;
 
-      const preview = selectInitialAgentModel(piCtx, subagentType, customConfig, settings, model, isFreeModelsOnly());
+      const preview = selectInitialAgentModel({
+        ctx: piCtx, type: subagentType, profile: customConfig, settings, override: model,
+        freeOnly: isFreeModelsOnly(),
+      });
       const modelName = preview && (preview.id !== piCtx.model?.id || preview.provider !== piCtx.model?.provider)
         ? (preview.name ?? preview.id).replace(/^Claude\s+/i, "").toLowerCase()
         : undefined;

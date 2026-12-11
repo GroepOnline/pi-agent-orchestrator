@@ -687,7 +687,10 @@ export async function runAgent(
   // Role overrides apply to the execution agent and explicitly opted-in
   // profiles. Other agents retain the existing global/per-agent precedence.
   const loadedSettings = loadSettings(ctx.cwd);
-  const model = selectInitialAgentModel(ctx, type, agentConfig, loadedSettings, options.model, isFreeModelsOnly(), options);
+  const model = selectInitialAgentModel({
+    ctx, type, profile: agentConfig, settings: loadedSettings, override: options.model,
+    freeOnly: isFreeModelsOnly(), logSelection: options,
+  });
   if (!model) {
     throw new AgentRunnerError("No model available for agent execution", "model_unavailable");
   }

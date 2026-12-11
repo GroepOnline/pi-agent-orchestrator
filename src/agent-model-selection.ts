@@ -62,16 +62,20 @@ function resolveDefaultModel(
   return parentModel;
 }
 
+interface InitialModelSelection {
+  ctx: Pick<ExtensionContext, "model" | "modelRegistry">;
+  type: SubagentType;
+  profile: AgentConfig | undefined;
+  settings: SubagentsSettings;
+  override: Model<Api> | undefined;
+  freeOnly: boolean;
+  logSelection?: { agentId?: string };
+}
+
 /** Initial model only; a later transport retry can switch the running session. */
-export function selectInitialAgentModel(
-  ctx: Pick<ExtensionContext, "model" | "modelRegistry">,
-  type: SubagentType,
-  profile: AgentConfig | undefined,
-  settings: SubagentsSettings,
-  override: Model<Api> | undefined,
-  freeOnly: boolean,
-  logSelection?: { agentId?: string },
-): Model<Api> | undefined {
+export function selectInitialAgentModel({
+  ctx, type, profile, settings, override, freeOnly, logSelection,
+}: InitialModelSelection): Model<Api> | undefined {
   const role = profile?.modelRole ?? (type === "general-purpose" ? "worker" : undefined);
   const configured = resolveConfiguredModel(role ? resolveRoleModel(settings, role) : settings.subagentModel, profile?.model);
   let model = override ?? resolveDefaultModel(ctx.model, ctx.modelRegistry, configured);
