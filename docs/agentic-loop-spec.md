@@ -935,7 +935,7 @@ On completion: changes committed to branch, worktree pruned.
 1. **Create:** `createWorktree(cwd, agentId, { failClosed: true })`
    - Verifies git repo + HEAD exists
    - Creates detached worktree at `HEAD` in `tmpdir/pi-agent-{id}-{suffix}`
-   - Returns `{ path, branch }` or `undefined` (not a git repo)
+   - Returns `{ path, branch }` on success. If the repository or `HEAD` cannot be verified, or the worktree cannot be created, the call throws; execution does not fall back to the shared directory.
 2. **Execute:** Agent runs with `cwd = worktreePath`
 3. **Cleanup:** `cleanupWorktree(cwd, worktree, description)`
    - **No changes:** `git worktree remove --force` + prune
