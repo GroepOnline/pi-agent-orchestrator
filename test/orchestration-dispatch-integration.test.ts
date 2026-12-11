@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { saveSettings } from "../src/settings.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---- Mock pi packages ----
@@ -223,6 +227,30 @@ describe("orchestration-dispatch integration — Agent tool end-to-end", () => {
 
   afterEach(() => {
     setOrchestrationMode("single"); // restore default
+  });
+
+  it("shows a routed model in details and the agent record without pinning the spawn", async () => {
+    setOrchestrationMode("single");
+    installRunAgentMock(["completed"]);
+    const { ctx, manager, piCtx } = buildToolContext();
+    const cwd = mkdtempSync(join(tmpdir(), "role-model-display-"));
+    const worker = { provider: "worker", id: "shared-id", name: "Routed Worker" };
+    try {
+      piCtx.cwd = cwd;
+      piCtx.model = { provider: "parent", id: "shared-id", name: "Parent" };
+      piCtx.modelRegistry = { find: () => worker, getAvailable: () => [worker] };
+      saveSettings({ workerModel: "worker/shared-id" }, cwd);
+      const result = await createAgentTool(ctx).execute!("role-display", {
+        subagent_type: "general-purpose", prompt: "summarize", description: "summary",
+      }, undefined, undefined, piCtx);
+      expect(result.details).toMatchObject({ modelName: "routed worker" });
+      expect(manager.listAgents()[0]?.invocation?.modelName).toBe("routed worker");
+      const opts = vi.mocked(runAgent).mock.calls.at(-1)?.[3];
+      expect(opts).toBeDefined();
+      expect(opts?.model).toBeUndefined();
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("crew mode → 3 members spawned, joined as a group, results aggregated", async () => {

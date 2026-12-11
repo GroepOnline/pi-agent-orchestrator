@@ -38,6 +38,8 @@ import { type HookRegistry, normalizeHookResponse } from "./hooks.js";
 import { logger } from "./logger.js";
 import { buildMemoryBlock, buildReadOnlyMemoryBlock } from "./memory.js";
 import { buildAgentPrompt, type PromptExtras } from "./prompts.js";
+import { isFreeModel, selectInitialAgentModel } from "./agent-model-selection.js";
+export { isFreeModel, resolveConfiguredModel } from "./agent-model-selection.js";
 import { loadSettings, resolveRoleModel } from "./settings.js";
 import { preloadSkills } from "./skill-loader.js";
 import {
@@ -184,13 +186,6 @@ export function isModelAuthFailure(message: string): boolean {
     || /auth(?:entication|orization)?\s+(?:failed|required|error|denied)/i.test(message)
     || /User not found/i.test(message)
   );
-}
-
-/** True when a pi-ai Model has zero cost on every dimension (free tier). */
-export function isFreeModel(model: Model<Api>): boolean {
-  const cost = (model as unknown as { cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number } }).cost;
-  if (!cost) return false;
-  return (cost.input ?? 0) === 0 && (cost.output ?? 0) === 0 && (cost.cacheRead ?? 0) === 0 && (cost.cacheWrite ?? 0) === 0;
 }
 
 /** Build ordered fallback candidates excluding the failed model. */
@@ -345,57 +340,6 @@ async function promptWithCircuitBreaker(
 // ============================================================================
 // Model Resolution
 // ============================================================================
-
-function getAvailableKeys(
-  registry: { getAvailable?(): Model<Api>[] },
-): Set<string> | undefined {
-  const available = registry.getAvailable?.();
-  if (!available) return undefined;
-  return new Set(available.map((m) => `${m.provider}/${m.id}`));
-}
-
-/**
- * Resolve the effective configured model string for a spawned agent.
- *
- * A `subagentModel` setting overrides the agent's own configured model:
- * - `"inherit"` → `undefined`, so `resolveDefaultModel` falls back to the
- *   session-default (parent) model. This is the escape hatch when a built-in
- *   read-only agent's pinned model is unreachable (e.g. provider 401).
- * - any other non-empty string → used verbatim as a `provider/modelId`.
- * - `undefined` → the agent's own configured model is used (current behavior).
- */
-export function resolveConfiguredModel(
-  subagentModelSetting: string | undefined,
-  agentModel: string | undefined,
-): string | undefined {
-  if (subagentModelSetting === "inherit") return undefined;
-  return subagentModelSetting ?? agentModel;
-}
-
-function resolveDefaultModel(
-  parentModel: Model<Api> | undefined,
-  registry: {
-    find(provider: string, modelId: string): Model<Api> | undefined;
-    getAvailable?(): Model<Api>[];
-  },
-  configModel?: string,
-): Model<Api> | undefined {
-  if (configModel) {
-    const slashIdx = configModel.indexOf("/");
-    if (slashIdx !== -1) {
-      const provider = configModel.slice(0, slashIdx);
-      const modelId = configModel.slice(slashIdx + 1);
-
-      const availableKeys = getAvailableKeys(registry);
-      const isAvailable = (p: string, id: string) =>
-        !availableKeys || availableKeys.has(`${p}/${id}`);
-
-      const found = registry.find(provider, modelId);
-      if (found && isAvailable(provider, modelId)) return found;
-    }
-  }
-  return parentModel;
-}
 
 // ============================================================================
 // Types
@@ -741,52 +685,9 @@ export async function runAgent(
   // Role overrides apply to the execution agent and explicitly opted-in
   // profiles. Other agents retain the existing global/per-agent precedence.
   const loadedSettings = loadSettings(effectiveCwd);
-  const role = agentConfig?.modelRole ?? (type === "general-purpose" ? "worker" : undefined);
-  const configuredModel = resolveConfiguredModel(
-    role ? resolveRoleModel(loadedSettings, role) : loadedSettings.subagentModel,
-    agentConfig?.model,
-  );
-  let model = options.model ?? resolveDefaultModel(
-    ctx.model, ctx.modelRegistry, configuredModel,
-  );
-
+  const model = selectInitialAgentModel(ctx, type, agentConfig, loadedSettings, options.model, isFreeModelsOnly(), options);
   if (!model) {
-    throw new AgentRunnerError(
-      "No model available for agent execution",
-      "model_unavailable",
-    );
-  }
-
-  // Session-only gate: when free-only is on, swap a paid model for a free one
-  // before any prompt is sent. Prefers the parent model when it is free, then
-  // the first available free model. This keeps the session within the free tier
-  // without needing to rewrite persisted subagentModel settings.
-  if (isFreeModelsOnly() && !isFreeModel(model!)) {
-    const freeOnlyParent = ctx.model && isFreeModel(ctx.model) ? ctx.model : undefined;
-    if (freeOnlyParent && modelKey(freeOnlyParent) !== modelKey(model!)) {
-      logger.warn("Free-only mode: swapping paid model for free parent", {
-        agentId: options.agentId ?? "unknown",
-        from: modelKey(model!),
-        to: modelKey(freeOnlyParent),
-      });
-      model = freeOnlyParent;
-    } else {
-      const avail = ctx.modelRegistry.getAvailable?.() ?? ctx.modelRegistry.getAll();
-      const freeAlt = avail.find((m) => isFreeModel(m) && modelKey(m) !== modelKey(model!));
-      if (freeAlt) {
-        logger.warn("Free-only mode: swapping paid model for free alternative", {
-          agentId: options.agentId ?? "unknown",
-          from: modelKey(model!),
-          to: modelKey(freeAlt),
-        });
-        model = freeAlt;
-      } else {
-        logger.warn("Free-only mode: no free alternative found, using paid model", {
-          agentId: options.agentId ?? "unknown",
-          model: modelKey(model!),
-        });
-      }
-    }
+    throw new AgentRunnerError("No model available for agent execution", "model_unavailable");
   }
 
   const thinkingLevel = options.thinkingLevel ?? agentConfig?.thinking;

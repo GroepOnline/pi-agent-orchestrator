@@ -3,8 +3,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { type AgentToolResult, defineTool, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { waitForPromiseOrAbort } from "../abort-wait.js";
+import { selectInitialAgentModel } from "../agent-model-selection.js";
+import { loadSettings } from "../settings.js";
 import type { AgentManager } from "../agent-manager.js";
-import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
+import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isFreeModelsOnly, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
 import { getAgentConfig, getAvailableTypes, resolveType } from "../agent-types.js";
 import type { BatchOrchestrator } from "../batch-orchestrator.js";
@@ -677,10 +679,9 @@ Guidelines:
       const isolated = resolvedConfig.isolated;
       const isolation = resolvedConfig.isolation;
 
-      const parentModelId = piCtx.model?.id;
-      const effectiveModelId = model?.id;
-      const modelName = effectiveModelId && effectiveModelId !== parentModelId
-        ? (model?.name ?? effectiveModelId).replace(/^Claude\s+/i, "").toLowerCase()
+      const preview = selectInitialAgentModel(piCtx, subagentType, customConfig, loadSettings(piCtx.cwd), model, isFreeModelsOnly());
+      const modelName = preview && (preview.id !== piCtx.model?.id || preview.provider !== piCtx.model?.provider)
+        ? (preview.name ?? preview.id).replace(/^Claude\s+/i, "").toLowerCase()
         : undefined;
       const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurns());
       const agentInvocation: AgentInvocation = {
