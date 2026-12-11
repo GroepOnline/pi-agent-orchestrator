@@ -23,6 +23,7 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { isAbortError } from "./abort-wait.js";
+import { isFreeModel, selectInitialAgentModel } from "./agent-model-selection.js";
 import { getPromptCompressionLevel, isFreeModelsOnly } from "./agent-registry.js";
 import {
   runAdversarialValidation,
@@ -38,8 +39,9 @@ import { type HookRegistry, normalizeHookResponse } from "./hooks.js";
 import { logger } from "./logger.js";
 import { buildMemoryBlock, buildReadOnlyMemoryBlock } from "./memory.js";
 import { buildAgentPrompt, type PromptExtras } from "./prompts.js";
-import { isFreeModel, selectInitialAgentModel } from "./agent-model-selection.js";
+
 export { isFreeModel, resolveConfiguredModel } from "./agent-model-selection.js";
+
 import { loadSettings, resolveRoleModel } from "./settings.js";
 import { preloadSkills } from "./skill-loader.js";
 import {

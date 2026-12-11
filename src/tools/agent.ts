@@ -3,9 +3,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { type AgentToolResult, defineTool, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { waitForPromiseOrAbort } from "../abort-wait.js";
-import { selectInitialAgentModel } from "../agent-model-selection.js";
-import { loadSettings } from "../settings.js";
 import type { AgentManager } from "../agent-manager.js";
+import { selectInitialAgentModel } from "../agent-model-selection.js";
 import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isFreeModelsOnly, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
 import { getAgentConfig, getAvailableTypes, resolveType } from "../agent-types.js";
@@ -17,6 +16,7 @@ import { logger } from "../logger.js";
 import { resolveModel } from "../model-resolver.js";
 import { formatMidFanoutFailureReport, type OrchestrationDecision, resolveOrchestrationMode } from "../orchestration-dispatch.js";
 import { createOutputFilePath, streamToOutputFile, writeInitialEntry } from "../output-file.js";
+import { loadSettings } from "../settings.js";
 import {
   buildDetails, createActivityTracker, formatLifetimeTokens,
   getStatusNote, textResult,

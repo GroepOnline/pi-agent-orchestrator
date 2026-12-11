@@ -1,6 +1,6 @@
-import { logger } from "./logger.js";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { logger } from "./logger.js";
 import { resolveRoleModel, type SubagentsSettings } from "./settings.js";
 import type { AgentConfig, SubagentType } from "./types.js";
 
