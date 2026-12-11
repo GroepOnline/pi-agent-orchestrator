@@ -686,7 +686,7 @@ export async function runAgent(
 
   // Role overrides apply to the execution agent and explicitly opted-in
   // profiles. Other agents retain the existing global/per-agent precedence.
-  const loadedSettings = loadSettings(effectiveCwd);
+  const loadedSettings = loadSettings(ctx.cwd);
   const model = selectInitialAgentModel(ctx, type, agentConfig, loadedSettings, options.model, isFreeModelsOnly(), options);
   if (!model) {
     throw new AgentRunnerError("No model available for agent execution", "model_unavailable");
@@ -963,8 +963,8 @@ export async function runAgent(
   let gatedResponseText = "";
   let exhaustedModelError: string | undefined;
 
+  let activeWorkerModel: Model<Api> = model;
   try {
-    let currentModelForRetry: Model<Api> = model!;
     let soft: string | undefined;
     try {
       await promptWithCircuitBreaker(session, effectivePrompt);
@@ -991,13 +991,13 @@ export async function runAgent(
     // or output was already produced.
     const shouldFallback = (!options.model || isFreeModelsOnly()) && !gatedResponseText && !!soft && isModelFailureMessage(soft);
     if (shouldFallback) {
-      const candidates = getFallbackModels(currentModelForRetry, ctx.modelRegistry, ctx.model, isFreeModelsOnly());
+      const candidates = getFallbackModels(activeWorkerModel, ctx.modelRegistry, ctx.model, isFreeModelsOnly());
       let lastErr: string | undefined = soft;
       for (const candidate of candidates) {
-        if (modelKey(candidate) === modelKey(currentModelForRetry)) continue;
+        if (modelKey(candidate) === modelKey(activeWorkerModel)) continue;
         logger.warn("Model failed; retrying with fallback model", {
           agentId: options.agentId ?? "unknown",
-          from: modelKey(currentModelForRetry),
+          from: modelKey(activeWorkerModel),
           to: modelKey(candidate),
           error: lastErr,
           freeOnly: isFreeModelsOnly(),
@@ -1005,7 +1005,7 @@ export async function runAgent(
         try {
           if (lastErr) await rateLimitBackoff(lastErr);
           await session.setModel(candidate);
-          currentModelForRetry = candidate;
+          activeWorkerModel = candidate;
           await promptWithCircuitBreaker(session, effectivePrompt, { allowWhenOpen: true });
           gatedResponseText = collector.getText().trim() || getLastAssistantText(session);
           const nextErr = !aborted && !options.signal?.aborted ? getLastAssistantError(session) : undefined;
@@ -1185,7 +1185,7 @@ export async function runAgent(
       options.agentId ?? "unknown",
       {
         pi: options.pi,
-        model: options.model,
+        model: activeWorkerModel,
         validatorModelSetting: resolveRoleModel(loadedSettings, "validator"),
         signal: options.signal,
         hooks: options.hooks,
