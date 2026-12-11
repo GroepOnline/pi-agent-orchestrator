@@ -47,6 +47,17 @@ Keep the repo overlay CLI-portable. The native Cursor plugin is Cursor-only fall
 
 See `docs/architecture.md` and `docs/api-reference.md` for full details.
 
+## Hooks
+
+Hooks are opt-in after install: run `npm run setup:hooks`. The pre-commit hook runs Biome/typecheck only; the pre-push hook runs the full test suite. If a slow or flaky test forces `git push --no-verify`, document the reason in the commit body and run the full verification locally before merge evidence.
+
+## Rollout and dependency signals
+
+- Package publication target: npmjs.org (`@groeponline/pi-agent-orchestrator`).
+- Rollout targets: update **sofie** from the local checkout/path install and **jan** from the npm package. Do not treat deprecated `chefgroep-vps`/`chefgroep`, expected-offline `weg54`, or unrelated scan/monitor hosts as active orchestrator rollout targets; use live `tailscale status` before fleet claims.
+- On hosts where `~/.npmrc` scopes `@groeponline` to GitHub Packages (notably older jan caps), pass `--@groeponline:registry=https://registry.npmjs.org`.
+- Dependency CVE merge evidence comes from `dependency-review` in `Required CI gate` plus Dependabot, not Super-Linter Trivy; `VALIDATE_TRIVY` must not become a required merge signal.
+
 ## Cursor Cloud & release notes
 
 - Environment: `.cursor/environment.json`, `.cursor/Dockerfile` (`node:22.22.3-bookworm`, keep in sync with `.nvmrc` and `package.json` `engines.node`).
