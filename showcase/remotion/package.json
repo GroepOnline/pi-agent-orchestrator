@@ -27,11 +27,11 @@
   },
   "dependencies": {
     "@remotion/cli": "4.0.549",
-    "@remotion/google-fonts": "4.0.487",
+    "@remotion/google-fonts": "4.0.549",
     "ansi-to-html": "0.7.2",
     "react": "19.2.7",
     "react-dom": "19.2.7",
-    "remotion": "4.0.487"
+    "remotion": "4.0.549"
   },
   "devDependencies": {
     "@types/react": "19.2.14",
