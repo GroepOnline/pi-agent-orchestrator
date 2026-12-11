@@ -135,13 +135,18 @@ export async function createWorktree(
     });
     return { path: worktreePath, branch };
   } catch (error) {
-    await removeWorktree(cwd, worktreePath);
-    if (existsSync(worktreePath)) {
-      await rm(worktreePath, { recursive: true, force: true });
+    let cleanupDetail = "";
+    try {
+      if (!(await removeWorktree(cwd, worktreePath))) {
+        await rm(worktreePath, { recursive: true, force: true });
+      }
+    } catch (cleanupError) {
+      cleanupDetail = ` Cleanup of ${worktreePath} failed: ${formatCleanupError(cleanupError)}.`;
     }
     if (failClosed) {
       throw new Error(
-        `Cannot run with isolation: "worktree" — \`git worktree add\` failed: ${formatCleanupError(error)}. Fix git worktree state or omit \`isolation\`.`,
+        `Cannot run with isolation: "worktree" — \`git worktree add\` failed: ${formatCleanupError(error)}.${cleanupDetail} Fix git worktree state or omit \`isolation\`.`,
+        { cause: error },
       );
     }
     // If worktree creation fails and failClosed is off, return undefined
