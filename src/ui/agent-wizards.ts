@@ -20,6 +20,21 @@ import {
 import { writeBlueprintFilesAtomically } from "./agent-blueprint-writer.js";
 import { personalAgentsDir, projectAgentsDir } from "./agent-file-helpers.js";
 
+/** Show a disabled profile in the wizard without hiding unrelated failures. */
+async function runWizardAgent(
+  manager: AgentManager,
+  ...args: Parameters<AgentManager["spawnAndWait"]>
+) {
+  try {
+    return await manager.spawnAndWait(...args);
+  } catch (error) {
+    const [, ctx, type] = args;
+    if (!(error instanceof Error) || error.message !== `Agent type "${type}" is disabled`) throw error;
+    ctx.ui.notify(error.message, "warning");
+    return undefined;
+  }
+}
+
 const ARCHITECTURE_OPTIONS: Record<string, AgentArchitectureMode> = {
   "Claude decides — smallest correct architecture": "auto",
   "Single specialist agent": "single",
@@ -182,12 +197,14 @@ async function generateValidatedBlueprint(
   selection: BlueprintSelectionContext,
 ): Promise<AgentSystemBlueprint | undefined> {
   ctx.ui.notify("Architecting agent system...", "info");
-  let record = await manager.spawnAndWait(pi, ctx, "Explore", generatePrompt, {
+  let record = await runWizardAgent(manager, pi, ctx, "Explore", generatePrompt, {
     description: `Architect ${name} agent system`,
     maxTurns: 10,
     isolated: true,
     inheritContext: false,
   });
+
+  if (!record) return undefined;
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     if (record.status === "error") {
@@ -297,9 +314,10 @@ async function runPrimaryNow(
   if (!initialPrompt?.trim()) return;
 
   ctx.ui.notify(`Starting ${primary}...`, "info");
-  const record = await manager.spawnAndWait(pi, ctx, primary, initialPrompt.trim(), {
+  const record = await runWizardAgent(manager, pi, ctx, primary, initialPrompt.trim(), {
     description: `Run generated agent ${primary}`,
   });
+  if (!record) return;
   ctx.ui.notify(
     record.status === "error"
       ? `Agent failed: ${record.error ?? "unknown error"}`
@@ -333,9 +351,10 @@ ${previousOutput
 Complete your role, verify its exit criteria, and emit a concrete handoff for the next stage.`;
 
     ctx.ui.notify(`Running chain stage ${index + 1}/${blueprint.agents.length}: ${agent.name}`, "info");
-    const record = await manager.spawnAndWait(pi, ctx, agent.name, stagePrompt, {
+    const record = await runWizardAgent(manager, pi, ctx, agent.name, stagePrompt, {
       description: `Chain stage ${index + 1}: ${agent.name}`,
     });
+    if (!record) return;
     if (record.status === "error" || !record.result?.trim()) {
       ctx.ui.notify(`Chain stopped at ${agent.name}: ${record.error ?? "agent returned no output"}`, "warning");
       return;
