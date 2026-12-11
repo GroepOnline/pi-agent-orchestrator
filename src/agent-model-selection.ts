@@ -99,8 +99,8 @@ export function selectInitialAgentModel(
           to: key(freeAlt),
         });
         model = freeAlt;
-      } else {
-        if (logSelection) logger.warn("Free-only mode: no free alternative found, using paid model", {
+      } else if (logSelection) {
+        logger.warn("Free-only mode: no free alternative found, using paid model", {
           agentId: logSelection.agentId ?? "unknown",
           model: key(model!),
         });
