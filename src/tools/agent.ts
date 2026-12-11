@@ -16,7 +16,7 @@ import { logger } from "../logger.js";
 import { resolveModel } from "../model-resolver.js";
 import { formatMidFanoutFailureReport, type OrchestrationDecision, resolveOrchestrationMode } from "../orchestration-dispatch.js";
 import { createOutputFilePath, streamToOutputFile, writeInitialEntry } from "../output-file.js";
-import { loadSettings } from "../settings.js";
+import { loadSettings, resolveRoleModel } from "../settings.js";
 import {
   buildDetails, createActivityTracker, formatLifetimeTokens,
   getStatusNote, textResult,
@@ -659,12 +659,12 @@ Guidelines:
 
       const resolvedConfig = resolveAgentInvocationConfig(customConfig, params);
 
-      // Explicit tool-call and agent-profile model values override the
-      // runner's configured/default selection. Leaving this undefined is
-      // significant: it lets role-tiered settings apply instead of making the
-      // parent model look like a caller-pinned override.
+      // A caller pin wins. A profile is a default, not an override of a role pin.
+      const settings = loadSettings(piCtx.cwd);
+      const role = customConfig?.modelRole ?? (subagentType === "general-purpose" ? "worker" : undefined);
+      const rolePin = role ? resolveRoleModel(settings, role) : undefined;
       let model: typeof piCtx.model;
-      if (resolvedConfig.modelInput) {
+      if (resolvedConfig.modelInput && (resolvedConfig.modelFromParams || !rolePin)) {
         const resolvedModel = resolveModel(resolvedConfig.modelInput, piCtx.modelRegistry);
         if (typeof resolvedModel === "string") {
           if (resolvedConfig.modelFromParams) return textResult(resolvedModel);
@@ -679,7 +679,7 @@ Guidelines:
       const isolated = resolvedConfig.isolated;
       const isolation = resolvedConfig.isolation;
 
-      const preview = selectInitialAgentModel(piCtx, subagentType, customConfig, loadSettings(piCtx.cwd), model, isFreeModelsOnly());
+      const preview = selectInitialAgentModel(piCtx, subagentType, customConfig, settings, model, isFreeModelsOnly());
       const modelName = preview && (preview.id !== piCtx.model?.id || preview.provider !== piCtx.model?.provider)
         ? (preview.name ?? preview.id).replace(/^Claude\s+/i, "").toLowerCase()
         : undefined;
