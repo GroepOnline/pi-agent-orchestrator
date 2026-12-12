@@ -376,6 +376,30 @@ describe("SubagentScheduler — fire path", () => {
     expect(manager.spawn).toHaveBeenCalledTimes(1);
   });
 
+  it("tracks scheduled agent turn activity for dashboard surfaces", async () => {
+    const activity = new Map();
+    scheduler.stop();
+    scheduler = new SubagentScheduler(activity as never);
+    await scheduler.start(pi, ctx, manager, store);
+
+    const future = new Date(Date.now() + 1000).toISOString();
+    await scheduler.addJob({
+      name: "tracked", description: "x", schedule: future,
+      subagent_type: "general-purpose", prompt: "x", max_turns: 5,
+    });
+
+    await waitFor(() => manager.spawn.mock.calls.length >= 1);
+    const agentId = manager.spawn.mock.results[0].value as string;
+    const optsArg = manager.spawn.mock.calls[0][4];
+    expect(activity.has(agentId)).toBe(true);
+    expect(activity.get(agentId)?.maxTurns).toBe(5);
+    expect(typeof optsArg.onTurnEnd).toBe("function");
+    optsArg.onTurnEnd(3);
+    expect(activity.get(agentId)?.turnCount).toBe(3);
+
+    scheduler.stop();
+  });
+
   it("fire passes bypassQueue: true to manager.spawn", async () => {
     const job = await scheduler.addJob({
       name: "every-10ms", description: "x", schedule: "10s",
