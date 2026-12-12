@@ -145,6 +145,13 @@ async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source
     const { file, content } = result;
     const name = basename(file, ".md");
     const { frontmatter: fm, body } = parseFrontmatter<Record<string, unknown>>(content);
+    let modelRole: "boss" | "worker" | undefined;
+    let hasInvalidModelRole = false;
+    try {
+      modelRole = parseModelRole(fm.model_role);
+    } catch {
+      hasInvalidModelRole = true;
+    }
     const config: AgentConfig = {
       name,
       displayName: parseString(fm.display_name),
@@ -154,6 +161,7 @@ async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source
       extensions: parseInheritField(fm.extensions ?? fm.inherit_extensions),
       skills: parseInheritField(fm.skills ?? fm.inherit_skills),
       model: parseString(fm.model),
+      modelRole,
       thinking: parseThinkingLevel(parseString(fm.thinking)),
       maxTurns: parseNonNegativeInt(fm.max_turns),
       systemPrompt: body.trim(),
@@ -173,6 +181,9 @@ async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source
     };
     // CVE-002 FIX: Validate agent config before adding
     const validationErrors = validateAgentConfig(name, config);
+    if (hasInvalidModelRole) {
+      validationErrors.push('Invalid model_role value; expected "boss" or "worker"');
+    }
     if (validationErrors.length > 0) {
       const safeName = typeof name === 'string' ? truncateUnicode(name, MAX_NAME_LENGTH) : String(name);
       // Redact sensitive payload content from error messages
@@ -205,6 +216,14 @@ async function loadFromDir(dir: string, agents: Map<string, AgentConfig>, source
 }
 
 // ---- Field Parsers ----
+
+function parseModelRole(value: unknown): "boss" | "worker" | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value === "boss" || value === "worker") return value;
+  throw new Error(
+    `Invalid model_role value: ${JSON.stringify(value)}. Expected "boss" or "worker".`,
+  );
+}
 
 /**
  * Parse a boolean from frontmatter that may be a native boolean OR a string.

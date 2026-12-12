@@ -33,7 +33,7 @@ import {
   setUiStyle,
 } from "../agent-registry.js";
 import type { SubagentScheduler } from "../schedule.js";
-import type { SettingsGetters, SettingsSetters } from "../settings.js";
+import { isValidSubagentModel, type SettingsGetters, type SettingsSetters } from "../settings.js";
 import { setSpinnerStyle } from "./animation.js";
 
 type Ctx = ExtensionCommandContext;
@@ -46,7 +46,29 @@ export interface SettingsUiDeps {
   getters: SettingsGetters;
   setters: SettingsSetters;
   /** Persist snapshot + notify after an accepted change. */
-  notifyApplied: (ctx: Ctx, message: string) => void;
+  notifyApplied: (ctx: Ctx, message: string, modelOverrides?: ModelOverrides) => void;
+  modelOverrides?: ModelOverrides;
+}
+
+export type ModelOverrides = Partial<Record<"bossModel" | "workerModel" | "validatorModel", string>>;
+
+function roleModelEntry(id: keyof ModelOverrides, name: string): SettingEntry {
+  return {
+    id,
+    label: (deps) => `${name} (current: ${deps.modelOverrides?.[id] ?? "default"})`,
+    edit: async (ctx, deps) => {
+      const value = (await ctx.ui.input(`${name} (provider/modelId, inherit, or default)`, deps.modelOverrides?.[id] ?? "default"))?.trim();
+      if (!value) return;
+      if (value !== "default" && !isValidSubagentModel(value)) {
+        ctx.ui.notify("Enter provider/modelId, inherit, or default.", "warning");
+        return;
+      }
+      const message = value === "default"
+        ? `${name} project override cleared; any global default still applies`
+        : `${name} set to ${value}`;
+      deps.notifyApplied(ctx, message, { [id]: value === "default" ? undefined : value });
+    },
+  };
 }
 
 export interface SettingEntry {
@@ -235,6 +257,9 @@ export function buildSettingEntries(submenus: {
       },
       note: "Tool spec change takes effect on next pi session",
     }),
+    roleModelEntry("bossModel", "Boss model"),
+    roleModelEntry("workerModel", "Worker model"),
+    roleModelEntry("validatorModel", "Validator model"),
     toggleEntry({
       id: "freeModelsOnly",
       name: "Free models only",

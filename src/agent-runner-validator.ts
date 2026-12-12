@@ -22,8 +22,10 @@
 
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type EffectiveConfig, getAgentConfig } from "./agent-types.js";
 import type { CompactionSnapshot } from "./compaction-snapshot.js";
 import type { HookRegistry } from "./hooks.js";
+import { logger } from "./logger.js";
 import type { AgentConfig, ValidationResult } from "./types.js";
 import {
   buildValidatorPrompt,
@@ -42,6 +44,8 @@ import {
 export interface ValidatorRunOptions {
   pi: ExtensionAPI;
   model?: Model<Api>;
+  cwd?: string;
+  parentConfig?: EffectiveConfig;
   isolated: boolean;
   skipValidators: boolean;
   levelLimit: number;
@@ -81,6 +85,16 @@ export type ResumeAgentFn = (
 export interface ValidationDeps {
   pi: ExtensionAPI;
   model?: Model<Api>;
+  /** Worker checkout to inspect. For worktree workers this is the temporary worktree cwd. */
+  cwd?: string;
+  /** Optional resolved model override for adversarial validators (takes precedence over `model`). */
+  validatorModel?: Model<Api>;
+  /**
+   * Optional configured validator model string (`"inherit"` or `"<provider>/<modelId>"`),
+   * e.g. from `SubagentsSettings.validatorModel`. Resolved via `ctx.modelRegistry`
+   * when `validatorModel` is not provided directly.
+   */
+  validatorModelSetting?: string;
   signal?: AbortSignal;
   hooks?: HookRegistry;
   runAgent: RunAgentFn;
@@ -101,6 +115,73 @@ export interface ValidationOutput {
 // ── Constants ──────────────────────────────────────────────────────────────
 
 const VALIDATION_MAX_RETRIES = 2;
+
+const unavailableValidatorWarnings = new WeakMap<ExtensionContext, Set<string>>();
+
+function notifyUnavailableValidatorOnce(ctx: ExtensionContext, configured: string): void {
+  let warned = unavailableValidatorWarnings.get(ctx);
+  if (!warned) {
+    warned = new Set();
+    unavailableValidatorWarnings.set(ctx, warned);
+  }
+  if (warned.has(configured)) return;
+  warned.add(configured);
+  ctx.ui.notify(`Validator model ${configured} is unavailable. Using the default validation model.`, "warning");
+}
+
+
+/**
+ * Resolve the model used for adversarial validators.
+ * Precedence:
+ * 1. Explicit `deps.validatorModel` (already-resolved `Model<Api>`).
+ * 2. Configured `validatorModel` string from the caller's settings snapshot:
+ *    - `"inherit"` → `ctx.model` (session default; falls back to `deps.model` if unset)
+ *    - `"<provider>/<modelId>"` → `ctx.modelRegistry.find(provider, modelId)`
+ *      (falls back to `deps.model` if not found in registry)
+ * 3. `deps.model` (backwards-compatible default).
+ */
+export function resolveValidatorModel(
+  ctx: ExtensionContext | undefined,
+  deps: Pick<ValidationDeps, "model" | "validatorModel" | "validatorModelSetting">,
+): Model<Api> | undefined {
+  if (deps.validatorModel) return deps.validatorModel;
+
+  const configured = deps.validatorModelSetting;
+
+  if (!configured) return deps.model;
+  if (configured === "inherit") return ctx?.model ?? deps.model;
+
+  const slashIdx = configured.indexOf("/");
+  if (slashIdx > 0 && slashIdx < configured.length - 1) {
+    const provider = configured.slice(0, slashIdx);
+    const modelId = configured.slice(slashIdx + 1);
+    const registry = ctx?.modelRegistry;
+    const resolved = registry?.find?.(provider, modelId);
+    const available = registry?.getAvailable?.();
+    if (resolved && (!available || available.some((model) => model.provider === provider && model.id === modelId))) {
+      return resolved;
+    }
+  }
+
+  logger.warn("Configured validator model is unavailable; using the default validation model", { configured });
+  if (ctx?.hasUI) {
+    notifyUnavailableValidatorOnce(ctx, configured);
+  }
+  return deps.model;
+}
+
+
+/**
+ * Validators review untrusted worker output. They must never mutate the
+ * checkout they inspect, even when a custom profile forgets to constrain its
+ * own tools. `read`/`grep` are sufficient for evidence inspection; `bash` is
+ * deliberately outside the floor because it is a mutation primitive too.
+ */
+const VALIDATOR_PARENT_CONFIG: EffectiveConfig = {
+  builtinToolNames: ["read", "grep"],
+  extensions: false,
+  skills: false,
+};
 
 // ── Extracted Validation Loop ──────────────────────────────────────────────
 
@@ -135,10 +216,14 @@ export async function runAdversarialValidation(
 
   const validators = agentConfig!.validators!;
   const agentDescription = getAgentDescription(agentConfig);
+  const effectiveValidatorModel = resolveValidatorModel(ctx, deps);
   let currentText = responseText;
   let validationResults: ValidationResult[] | undefined;
   let validated: boolean | undefined;
   let retries = 0;
+  const disabledValidatorIds = new Set(
+    validators.filter((v) => getAgentConfig(v.agentId)?.enabled === false).map((v) => v.agentId),
+  );
 
   while (retries <= VALIDATION_MAX_RETRIES) {
     deps.hooks?.dispatch("validation:start", agentId, {
@@ -146,10 +231,24 @@ export async function runAdversarialValidation(
       validatorCount: validators.length,
     }).catch(() => {});
 
-    const validatorPromises = validators.map((v) =>
-      deps.runAgent(ctx, v.agentId, buildValidatorPrompt(currentText, v.criteria, agentDescription), {
+    const validatorPromises = validators.map((v) => {
+      if (getAgentConfig(v.agentId)?.enabled === false) {
+        return Promise.resolve({
+          agentId: v.agentId,
+          passed: false,
+          criteria: v.criteria.map((criterion) => ({
+            criterion,
+            passed: false,
+            feedback: "Validator profile is disabled",
+          })),
+          summary: `Validator profile "${v.agentId}" is disabled`,
+        });
+      }
+      return deps.runAgent(ctx, v.agentId, buildValidatorPrompt(currentText, v.criteria, agentDescription), {
         pi: deps.pi,
-        model: deps.model,
+        model: effectiveValidatorModel,
+        cwd: deps.cwd,
+        parentConfig: VALIDATOR_PARENT_CONFIG,
         isolated: true,
         skipValidators: true,
         levelLimit: 0,
@@ -162,8 +261,8 @@ export async function runAdversarialValidation(
           passed: false,
           criteria: [],
           summary: `Validator error: ${err instanceof Error ? err.message : String(err)}`,
-        })),
-    );
+        }));
+    });
 
     validationResults = await Promise.all(validatorPromises);
     validated = validationResults.every((r) => r.passed);
@@ -173,14 +272,17 @@ export async function runAdversarialValidation(
       results: validationResults,
     }).catch(() => {});
 
-    if (validated || retries >= VALIDATION_MAX_RETRIES) {
+    const hasRepairableFailure = validationResults.some(
+      (result) => !result.passed && !disabledValidatorIds.has(result.agentId),
+    );
+    if (validated || !hasRepairableFailure || retries >= VALIDATION_MAX_RETRIES) {
       deps.onValidationComplete?.(validationResults);
       break;
     }
 
     // Self-healing feedback
     const failedFeedback = validationResults
-      .filter((r) => !r.passed)
+      .filter((r) => !r.passed && !disabledValidatorIds.has(r.agentId))
       .map((r) => {
         const failedCriteria = r.criteria.filter((c) => !c.passed);
         const details = failedCriteria.length > 0

@@ -1,9 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanupWorktree, createWorktree, pruneWorktrees } from "../src/worktree.js";
+import {
+  cleanupWorktree,
+  createWorktree,
+  createWorktreeOrThrow,
+  pruneWorktrees,
+} from "../src/worktree.js";
 
 function initGitRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), "pi-wt-test-"));
@@ -92,6 +97,42 @@ describe("worktree", () => {
       } finally {
         rmSync(emptyRepo, { recursive: true, force: true });
       }
+    });
+
+    it.skipIf(process.platform === "win32")("removes a partial directory when git worktree add fails", async () => {
+      const stubDir = mkdtempSync(join(tmpdir(), "pi-wt-git-stub-"));
+      const markerPath = join(stubDir, "partial-path");
+      const realGit = execFileSync("which", ["git"], { stdio: "pipe" }).toString().trim();
+      writeFileSync(
+        join(stubDir, "git"),
+        `#!/bin/sh
+if [ "$1" = "worktree" ] && [ "$2" = "add" ]; then
+  if [ ! -d "$4" ]; then
+    printf '%s' missing > "${markerPath}"
+    exit 1
+  fi
+  printf '%s' "$4" > "${markerPath}"
+  printf '%s' partial > "$4/partial"
+  exit 1
+fi
+exec "${realGit}" "$@"
+`,
+        { mode: 0o755 },
+      );
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${stubDir}:${originalPath}`;
+
+      try {
+        expect(await createWorktree(repoDir, "partial-add")).toBeUndefined();
+      } finally {
+        process.env.PATH = originalPath;
+      }
+
+      const partialPath = readFileSync(markerPath, "utf8");
+      expect(partialPath).not.toBe("missing");
+      expect(resolve(partialPath).startsWith(resolve(tmpdir()))).toBe(true);
+      expect(existsSync(partialPath)).toBe(false);
+      rmSync(stubDir, { recursive: true, force: true });
     });
 
     it("uses unique paths for concurrent worktrees", async () => {
@@ -297,6 +338,44 @@ describe("worktree", () => {
       } finally {
         rmSync(nonGit, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe("fail-closed worktree isolation", () => {
+    it("throws a descriptive error outside a git repository when failClosed is true", async () => {
+      const nonGit = mkdtempSync(join(tmpdir(), "pi-wt-fc-nongit-"));
+      try {
+        await expect(createWorktree(nonGit, "writer-1", { failClosed: true })).rejects.toThrow(
+          /not a git repository/i,
+        );
+        await expect(createWorktreeOrThrow(nonGit, "writer-1")).rejects.toThrow(
+          /isolation: "worktree"/,
+        );
+      } finally {
+        rmSync(nonGit, { recursive: true, force: true });
+      }
+    });
+
+    it("throws a descriptive error for a repository without commits when failClosed is true", async () => {
+      const emptyRepo = mkdtempSync(join(tmpdir(), "pi-wt-fc-empty-"));
+      try {
+        execFileSync("git", ["init"], { cwd: emptyRepo, stdio: "pipe" });
+        await expect(createWorktree(emptyRepo, "writer-2", { failClosed: true })).rejects.toThrow(
+          /no commits yet/i,
+        );
+        await expect(createWorktreeOrThrow(emptyRepo, "writer-2")).rejects.toThrow(
+          /isolation: "worktree"/,
+        );
+      } finally {
+        rmSync(emptyRepo, { recursive: true, force: true });
+      }
+    });
+
+    it("succeeds and returns WorktreeInfo for a valid git repository with createWorktreeOrThrow", async () => {
+      const worktree = await createWorktreeOrThrow(repoDir, "writer-ok");
+      expect(existsSync(worktree.path)).toBe(true);
+      expect(worktree.branch).toBe("pi-agent-writer-ok");
+      removeWorktree(repoDir, worktree.path);
     });
   });
 });

@@ -932,10 +932,10 @@ On completion: changes committed to branch, worktree pruned.
 
 ### 17.2 Lifecycle
 
-1. **Create:** `createWorktree(cwd, agentId)`
+1. **Create:** `createWorktree(cwd, agentId, { failClosed: true })`
    - Verifies git repo + HEAD exists
    - Creates detached worktree at `HEAD` in `tmpdir/pi-agent-{id}-{suffix}`
-   - Returns `{ path, branch }` or `undefined` (not a git repo)
+   - Returns `{ path, branch }` on success. If the repository or `HEAD` cannot be verified, or the worktree cannot be created, the call throws; execution does not fall back to the shared directory.
 2. **Execute:** Agent runs with `cwd = worktreePath`
 3. **Cleanup:** `cleanupWorktree(cwd, worktree, description)`
    - **No changes:** `git worktree remove --force` + prune
@@ -953,7 +953,7 @@ On completion: changes committed to branch, worktree pruned.
 |---------|--------|
 | **CVE-001 fix** | Commit message sanitized: no newlines, control chars, shell metacharacters |
 | **Crash recovery** | `pruneWorktrees(cwd)` called at session start to clean orphaned worktrees |
-| **Graceful degradation** | If worktree creation fails, agent runs in normal cwd (no isolation) |
+| **Isolation failure** | A worktree creation error aborts startup before the agent can run. |
 | **Branch collision** | Append timestamp suffix if branch name already exists |
 
 ### 17.5 When to use

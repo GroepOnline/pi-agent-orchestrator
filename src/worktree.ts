@@ -7,8 +7,8 @@
  */
 
 import { execFile as execFileCb } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -39,6 +39,15 @@ export interface WorktreeInfo {
   branch: string;
 }
 
+export interface CreateWorktreeOptions {
+  /**
+   * When `true`, throw a descriptive error instead of returning `undefined`
+   * if the directory is not a git repo, has no commits yet, or `git worktree add`
+   * fails. Prevents silent fallback to a shared working directory.
+   */
+  failClosed?: boolean;
+}
+
 export interface WorktreeCleanupResult {
   /** Whether changes were found, or conservatively assumed after an inspection failure. */
   hasChanges: boolean;
@@ -52,33 +61,106 @@ export interface WorktreeCleanupResult {
 
 /**
  * Create a temporary git worktree for an agent (async, non-blocking).
- * Returns the worktree path, or undefined if not in a git repo.
+ * Returns the worktree info, or `undefined` when `options.failClosed` is not
+ * enabled and worktree creation fails. When `options.failClosed` is `true`,
+ * throws a descriptive error instead of allowing silent fallback to a shared `cwd`.
  */
-export async function createWorktree(cwd: string, agentId: string): Promise<WorktreeInfo | undefined> {
+export async function createWorktree(
+  cwd: string,
+  agentId: string,
+  options: CreateWorktreeOptions & { failClosed: true },
+): Promise<WorktreeInfo>;
+export async function createWorktree(
+  cwd: string,
+  agentId: string,
+  options?: CreateWorktreeOptions,
+): Promise<WorktreeInfo | undefined>;
+export async function createWorktree(
+  cwd: string,
+  agentId: string,
+  options?: CreateWorktreeOptions,
+): Promise<WorktreeInfo | undefined> {
+  const failClosed = options?.failClosed === true;
+
   // Verify we're in a git repo with at least one commit (HEAD must exist)
   try {
-    await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd, timeout: 5000 });
+    const { stdout } = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd, timeout: 5000 });
+    if (stdout.trim() !== "true") {
+      throw new Error("Git reported that the path is outside a working tree.");
+    }
+  } catch (error) {
+    if (failClosed) {
+      throw new Error(
+        `Cannot run with isolation: "worktree" — directory is not a git repository or Git could not verify it: ${formatCleanupError(error)}.`,
+        { cause: error },
+      );
+    }
+    return undefined;
+  }
+
+  try {
     await execFileAsync("git", ["rev-parse", "HEAD"], { cwd, timeout: 5000 });
   } catch {
+    if (failClosed) {
+      throw new Error(
+        'Cannot run with isolation: "worktree" — git repository has no commits yet (HEAD missing). ' +
+          'Commit at least once, or omit `isolation`.',
+      );
+    }
     return undefined;
   }
 
   const safeId = sanitizeAgentId(agentId);
   const branch = `pi-agent-${safeId}`;
-  const suffix = randomUUID().slice(0, 8);
-  const worktreePath = join(tmpdir(), `pi-agent-${safeId}-${suffix}`);
+  let worktreePath: string;
+  try {
+    worktreePath = await mkdtemp(join(tmpdir(), `pi-agent-${safeId}-`));
+  } catch (error) {
+    if (failClosed) {
+      throw new Error(
+        `Cannot run with isolation: "worktree" — temporary worktree directory could not be created: ${formatCleanupError(error)}.`,
+        { cause: error },
+      );
+    }
+    return undefined;
+  }
 
   try {
-    // Create detached worktree at HEAD
+    // Create detached worktree at HEAD. The directory already exists as an
+    // atomically created empty temporary directory owned by this process, so
+    // failure cleanup can never remove a pre-existing foreign directory.
     await execFileAsync("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
       cwd,
       timeout: 30000,
     });
     return { path: worktreePath, branch };
-  } catch {
-    // If worktree creation fails, return undefined (agent runs in normal cwd)
+  } catch (error) {
+    let cleanupDetail = "";
+    try {
+      if (!(await removeWorktree(cwd, worktreePath))) {
+        await rm(worktreePath, { recursive: true, force: true });
+      }
+    } catch (cleanupError) {
+      cleanupDetail = ` Cleanup of ${worktreePath} failed: ${formatCleanupError(cleanupError)}.`;
+    }
+    if (failClosed) {
+      throw new Error(
+        `Cannot run with isolation: "worktree" — \`git worktree add\` failed: ${formatCleanupError(error)}.${cleanupDetail} Fix git worktree state or omit \`isolation\`.`,
+        { cause: error },
+      );
+    }
+    // If worktree creation fails and failClosed is off, return undefined
     return undefined;
   }
+}
+
+/**
+ * Fail-closed wrapper around {@link createWorktree}: always returns a
+ * {@link WorktreeInfo} or throws a descriptive error instead of silently
+ * falling back to a shared `cwd`.
+ */
+export async function createWorktreeOrThrow(cwd: string, agentId: string): Promise<WorktreeInfo> {
+  return createWorktree(cwd, agentId, { failClosed: true });
 }
 
 /**

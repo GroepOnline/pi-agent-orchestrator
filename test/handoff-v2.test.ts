@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildHandoffPrompt,
+  HANDOFF_STATUSES,
   type HandoffBranchArtifact,
   type HandoffFileArtifact,
   type HandoffNoteArtifact,
+  type HandoffStatus,
   type HandoffUrlArtifact,
   parseHandoff,
   renderHandoffForParent,
@@ -482,5 +484,81 @@ describe("Benchmark: parseHandoff — parse time", () => {
 
     benchmarkLog("parseHandoff long summary", perCall, 5);
     expect(perCall).toBeLessThan(5);
+  });
+});
+
+describe("Handoff v2 \u2014 STUCK escalation", () => {
+  it("exports 'stuck' in HANDOFF_STATUSES", () => {
+    const stuck: HandoffStatus = "stuck";
+    expect(HANDOFF_STATUSES).toContain(stuck);
+  });
+
+  it("parses a stuck handoff with escalationReason", () => {
+    const text = `\`\`\`json
+{
+  "type": "handoff",
+  "status": "stuck",
+  "summary": "Blocked on missing branch protection permissions",
+  "findings": ["Repository push returned HTTP 403"],
+  "escalationReason": "Missing write scope on target repository"
+}
+\`\`\``;
+    const r = parseHandoff(text);
+    expect(r).not.toBeNull();
+    expect(r!.status).toBe("stuck");
+    expect(r!.escalationReason).toBe("Missing write scope on target repository");
+  });
+
+  it("rejects a stuck handoff when escalationReason is omitted", () => {
+    const text = `\`\`\`json
+{
+  "type": "handoff",
+  "status": "stuck",
+  "summary": "Blocked awaiting upstream schema decision",
+  "findings": ["Two incompatible API versions exist"]
+}
+\`\`\``;
+    expect(parseHandoff(text)).toBeNull();
+  });
+
+  it("rejects empty, non-string, or over-length escalationReason", () => {
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const empty = `\`\`\`json
+{"type":"handoff","status":"stuck","summary":"Blocked","findings":["f"],"escalationReason":"   "}
+\`\`\``;
+      expect(parseHandoff(empty)).toBeNull();
+
+      const nonString = `\`\`\`json
+{"type":"handoff","status":"stuck","summary":"Blocked","findings":["f"],"escalationReason":123}
+\`\`\``;
+      expect(parseHandoff(nonString)).toBeNull();
+
+      const tooLong = `\`\`\`json
+{"type":"handoff","status":"stuck","summary":"Blocked","findings":["f"],"escalationReason":"${"a".repeat(2001)}"}
+\`\`\``;
+      expect(parseHandoff(tooLong)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("renders stuck status and escalationReason for the parent Boss agent", () => {
+    const rendered = renderHandoffForParent({
+      type: "handoff",
+      status: "stuck",
+      summary: "Blocked on CI credentials",
+      findings: ["Secret NPM_TOKEN is missing"],
+      escalationReason: "Requires maintainer secret provisioning",
+    });
+    expect(rendered).toContain("[Handoff: stuck (escalated)]");
+    expect(rendered).toContain("Escalation Reason: Requires maintainer secret provisioning");
+  });
+
+  it("documents 'stuck' status in all handoff prompt compression levels", () => {
+    for (const level of ["minimal", "balanced", "aggressive"] as const) {
+      expect(buildHandoffPrompt(level)).toContain("stuck");
+      expect(buildHandoffPrompt(level)).toContain("escalationReason");
+    }
   });
 });

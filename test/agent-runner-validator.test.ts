@@ -1,3 +1,4 @@
+import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -5,7 +6,8 @@ import type {
   RunAgentFn,
   ValidationDeps,
 } from "../src/agent-runner-validator.js";
-import { runAdversarialValidation } from "../src/agent-runner-validator.js";
+import { resolveValidatorModel, runAdversarialValidation } from "../src/agent-runner-validator.js";
+import { registerAgents } from "../src/agent-types.js";
 import type { AgentConfig } from "../src/types.js";
 
 // Structurally complete AgentConfig fixture: the return-type annotation makes
@@ -179,6 +181,106 @@ describe("runAdversarialValidation", () => {
     expect(out.validated).toBe(false);
   });
 
+
+  it("runs validators in the worker checkout with a strict read-only tool floor", async () => {
+    const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+    await runAdversarialValidation(
+      session,
+      ctx,
+      "original",
+      makeConfig([{ agentId: "v1", criteria: ["is correct"] }]),
+      "agent-1",
+      passDeps({ runAgent, cwd: "/tmp/pi-worker-worktree" }),
+    );
+
+    const options = runAgent.mock.calls[0][3];
+    expect(options.cwd).toBe("/tmp/pi-worker-worktree");
+    expect(options.parentConfig).toEqual({
+      builtinToolNames: ["read", "grep"],
+      extensions: false,
+      skills: false,
+    });
+  });
+
+  it("fails closed without executing a disabled validator profile", async () => {
+    registerAgents(new Map([["DisabledValidator", {
+      name: "DisabledValidator",
+      description: "disabled validator",
+      systemPrompt: "validate",
+      promptMode: "replace",
+      extensions: false,
+      skills: false,
+      enabled: false,
+    }]]));
+    try {
+      const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+      const resumeAgent = vi.fn<ResumeAgentFn>(async () => "revised");
+      const out = await runAdversarialValidation(
+        session,
+        ctx,
+        "original",
+        makeConfig([{ agentId: "DisabledValidator", criteria: ["is correct"] }]),
+        "agent-1",
+        passDeps({ runAgent, resumeAgent }),
+      );
+
+      expect(runAgent).not.toHaveBeenCalled();
+      expect(resumeAgent).not.toHaveBeenCalled();
+      expect(out.validated).toBe(false);
+      expect(out.validationResults?.[0]).toMatchObject({
+        agentId: "DisabledValidator",
+        passed: false,
+      });
+      expect(out.validationResults?.[0].summary).toMatch(/disabled/i);
+    } finally {
+      registerAgents(new Map());
+    }
+  });
+
+  it("still repairs enabled-validator failures when another validator is disabled", async () => {
+    registerAgents(new Map([["DisabledValidator", {
+      name: "DisabledValidator",
+      description: "disabled validator",
+      systemPrompt: "validate",
+      promptMode: "replace",
+      extensions: false,
+      skills: false,
+      enabled: false,
+    }]]));
+    try {
+      let enabledCalls = 0;
+      const runAgent = vi.fn<RunAgentFn>(async (_ctx, agentId) => {
+        expect(agentId).toBe("EnabledValidator");
+        enabledCalls++;
+        return { responseText: enabledCalls === 1 ? failJson() : passJson() };
+      });
+      const resumeAgent = vi.fn<ResumeAgentFn>(async () => "repaired output");
+      const out = await runAdversarialValidation(
+        session,
+        ctx,
+        "original",
+        makeConfig([
+          { agentId: "EnabledValidator", criteria: ["is correct"] },
+          { agentId: "DisabledValidator", criteria: ["is reviewable"] },
+        ]),
+        "agent-1",
+        passDeps({ runAgent, resumeAgent }),
+      );
+
+      expect(resumeAgent).toHaveBeenCalledTimes(1);
+      expect(runAgent).toHaveBeenCalledTimes(2);
+      expect(out.responseText).toBe("repaired output");
+      const repairPrompt = resumeAgent.mock.calls[0][1];
+      expect(repairPrompt).toContain("EnabledValidator");
+      expect(repairPrompt).not.toContain("DisabledValidator");
+      expect(repairPrompt).not.toContain("is reviewable");
+      expect(out.validated).toBe(false);
+      expect(out.validationResults?.find((result) => result.agentId === "DisabledValidator")?.passed).toBe(false);
+    } finally {
+      registerAgents(new Map());
+    }
+  });
+
   it("dispatches validation:start and validation:end hooks", async () => {
     const hooks = {
       dispatch: vi.fn(async () => {}),
@@ -247,5 +349,110 @@ describe("runAdversarialValidation", () => {
     // Promise.all fan-out rather than a sequential await loop (which would
     // cap maxInFlight at 1).
     expect(maxInFlight).toBe(validatorCount);
+  });
+
+  it("uses deps.validatorModel instead of deps.model when configured", async () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;
+    const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+
+    await runAdversarialValidation(
+      session,
+      ctx,
+      "original",
+      makeConfig([{ agentId: "v1", criteria: ["is correct"] }]),
+      "agent-1",
+      passDeps({ runAgent, model: workerModel, validatorModel: neonModel }),
+    );
+
+    expect(runAgent).toHaveBeenCalledTimes(1);
+    expect(runAgent.mock.calls[0][3].model).toBe(neonModel);
+  });
+
+  it("resolves validatorModelSetting via ctx.modelRegistry instead of sharing deps.model", async () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;
+    const find = vi.fn((provider: string, modelId: string) =>
+      provider === "google" && modelId === "gemini-4-neon" ? neonModel : undefined,
+    );
+    const ctxWithRegistry = {
+      modelRegistry: { find },
+    } as unknown as ExtensionContext;
+    const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+
+    await runAdversarialValidation(
+      session,
+      ctxWithRegistry,
+      "original",
+      makeConfig([{ agentId: "v1", criteria: ["is correct"] }]),
+      "agent-1",
+      passDeps({
+        runAgent,
+        model: workerModel,
+        validatorModelSetting: "google/gemini-4-neon",
+      }),
+    );
+
+    expect(find).toHaveBeenCalledWith("google", "gemini-4-neon");
+    expect(runAgent.mock.calls[0][3].model).toBe(neonModel);
+  });
+
+  it("falls back to deps.model when validatorModelSetting is missing from the registry", () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const ctxWithEmptyRegistry = {
+      modelRegistry: { find: () => undefined, getAvailable: () => [] },
+    } as unknown as ExtensionContext;
+
+    expect(
+      resolveValidatorModel(ctxWithEmptyRegistry, {
+        model: workerModel,
+        validatorModelSetting: "google/gemini-4-neon",
+      }),
+    ).toBe(workerModel);
+  });
+
+
+  it("notifies once per context for each unavailable validator model", () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const notify = vi.fn();
+    const ctxWithUi = {
+      hasUI: true,
+      ui: { notify },
+      modelRegistry: { find: () => undefined, getAvailable: () => [] },
+    } as unknown as ExtensionContext;
+    const deps = {
+      model: workerModel,
+      validatorModelSetting: "google/missing-validator",
+    };
+
+    expect(resolveValidatorModel(ctxWithUi, deps)).toBe(workerModel);
+    expect(resolveValidatorModel(ctxWithUi, deps)).toBe(workerModel);
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    resolveValidatorModel(ctxWithUi, { ...deps, validatorModelSetting: "google/other-missing" });
+    expect(notify).toHaveBeenCalledTimes(2);
+
+    const otherCtx = {
+      hasUI: true,
+      ui: { notify },
+      modelRegistry: { find: () => undefined, getAvailable: () => [] },
+    } as unknown as ExtensionContext;
+    resolveValidatorModel(otherCtx, deps);
+    expect(notify).toHaveBeenCalledTimes(3);
+  });
+
+  it("falls back to deps.model when the registry hit is not available", () => {
+    const workerModel = { provider: "google", id: "gemini-4-hydrogen" } as unknown as Model<Api>;
+    const neonModel = { provider: "google", id: "gemini-4-neon" } as unknown as Model<Api>;
+    const ctxWithUnavailableRegistryHit = {
+      modelRegistry: { find: () => neonModel, getAvailable: () => [] },
+    } as unknown as ExtensionContext;
+
+    expect(
+      resolveValidatorModel(ctxWithUnavailableRegistryHit, {
+        model: workerModel,
+        validatorModelSetting: "google/gemini-4-neon",
+      }),
+    ).toBe(workerModel);
   });
 });

@@ -1,4 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveSettings } from "../src/settings.js";
 
 // ---- Mock pi packages ----
 
@@ -226,6 +230,30 @@ describe("orchestration-dispatch integration — Agent tool end-to-end", () => {
     setOrchestrationMode("single"); // restore default
   });
 
+  it("shows a routed model in details and the agent record without pinning the spawn", async () => {
+    setOrchestrationMode("single");
+    installRunAgentMock(["completed"]);
+    const { ctx, manager, piCtx } = buildToolContext();
+    const cwd = mkdtempSync(join(tmpdir(), "role-model-display-"));
+    const worker = { provider: "worker", id: "shared-id", name: "Routed Worker" };
+    try {
+      piCtx.cwd = cwd;
+      piCtx.model = { provider: "parent", id: "shared-id", name: "Parent" };
+      piCtx.modelRegistry = { find: () => worker, getAvailable: () => [worker] };
+      saveSettings({ workerModel: "worker/shared-id" }, cwd);
+      const result = await createAgentTool(ctx).execute!("role-display", {
+        subagent_type: "general-purpose", prompt: "summarize", description: "summary",
+      }, undefined, undefined, piCtx);
+      expect(result.details).toMatchObject({ modelName: "routed worker" });
+      expect(manager.listAgents()[0]?.invocation?.modelName).toBe("routed worker");
+      const opts = vi.mocked(runAgent).mock.calls.at(-1)?.[3];
+      expect(opts).toBeDefined();
+      expect(opts?.model).toBeUndefined();
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("crew mode → 3 members spawned, joined as a group, results aggregated", async () => {
     setOrchestrationMode("crew");
     const tally = installRunAgentMock(["PLAN: do X then Y", "EXECUTED: everything done", "VERDICT: PASS — looks good"]);
@@ -363,6 +391,63 @@ describe("orchestration-dispatch integration — Agent tool end-to-end", () => {
     expect(computeDispatchHistogram().byKind.single - beforeHist.byKind.single).toBe(1);
     expect(computeDispatchHistogram().bySource.explicit - beforeHist.bySource.explicit).toBe(1);
   });
+
+  it("omits options.model when the Agent call has no explicit model", async () => {
+    setOrchestrationMode("single");
+    installRunAgentMock("done");
+    const parentModel = { provider: "test", id: "parent-model" };
+
+    const { ctx, piCtx } = buildToolContext();
+    piCtx.model = parentModel;
+    const tool = createAgentTool(ctx);
+
+    await tool.execute!(
+      "call-id",
+      {
+        subagent_type: "general-purpose",
+        prompt: "fix typo",
+        description: "fix typo",
+      } as AgentToolParams,
+      undefined,
+      undefined,
+      piCtx,
+    );
+
+    expect(vi.mocked(runAgent)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runAgent).mock.calls[0][3].model).toBeUndefined();
+  });
+
+  it("passes an explicitly resolved Agent model as options.model", async () => {
+    setOrchestrationMode("single");
+    installRunAgentMock("done");
+    const parentModel = { provider: "test", id: "parent-model" };
+    const explicitModel = { provider: "test", id: "explicit-model" };
+
+    const { ctx, piCtx } = buildToolContext();
+    piCtx.model = parentModel;
+    piCtx.modelRegistry = {
+      getAvailable: () => [parentModel, explicitModel],
+      find: (provider: string, modelId: string) =>
+        provider === "test" && modelId === "explicit-model" ? explicitModel : undefined,
+    };
+    const tool = createAgentTool(ctx);
+
+    await tool.execute!(
+      "call-id",
+      {
+        subagent_type: "general-purpose",
+        prompt: "fix typo",
+        description: "fix typo",
+        model: "test/explicit-model",
+      } as AgentToolParams,
+      undefined,
+      undefined,
+      piCtx,
+    );
+
+    expect(vi.mocked(runAgent).mock.calls[0]?.[3].model).toBe(explicitModel);
+  });
+
 
   it("single foreground run releases its motion-clock spinner lease on resolve and on failure", async () => {
     setOrchestrationMode("single");

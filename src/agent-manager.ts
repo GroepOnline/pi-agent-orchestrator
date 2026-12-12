@@ -15,13 +15,13 @@ export const activeAgentStorage = new AsyncLocalStorage<string>();
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AgentRunnerError, resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
-import { getConfig } from "./agent-types.js";
+import { getAgentConfig, getConfig } from "./agent-types.js";
 import type { CompactionSnapshot } from "./compaction-snapshot.js";
 import { type HookRegistry } from "./hooks.js";
 import { outcomeFromRunnerErrorCode, totalTokens } from "./spend.js";
 import type { AgentInvocation, AgentRecord, IsolationMode, SubagentType, ThinkingLevel } from "./types.js";
 import { addUsage } from "./usage.js";
-import { cleanupWorktree, createWorktree, pruneWorktrees, } from "./worktree.js";
+import { cleanupWorktree, createWorktree, pruneWorktrees, type WorktreeInfo, } from "./worktree.js";
 
 export type OnAgentComplete = (record: AgentRecord) => void;
 export type OnAgentStart = (record: AgentRecord) => void;
@@ -336,6 +336,11 @@ export class AgentManager {
     prompt: string,
     options: SpawnOptions,
   ): string {
+    const agentConfig = getAgentConfig(type);
+    if (agentConfig?.enabled === false) {
+      throw new Error(`Agent type "${type}" is disabled`);
+    }
+
     const maxAgents = this.sessionLimits.maxAgentsPerSession;
     if (maxAgents !== undefined && this.sessionUsage.spawnedAgents >= maxAgents) {
       throw new Error(`Session agent limit reached (${this.sessionUsage.spawnedAgents}/${maxAgents})`);
@@ -475,13 +480,12 @@ export class AgentManager {
     // Now async to avoid blocking the spawn pipeline during `git worktree add`.
     let worktreeCwd: string | undefined;
     if (options.isolation === "worktree") {
-      const wt = await createWorktree(ctx.cwd, id);
-      if (!wt) {
+      let wt: WorktreeInfo;
+      try {
+        wt = await createWorktree(ctx.cwd, id, { failClosed: true });
+      } catch (err) {
         detach();
-        throw new Error(
-          'Cannot run with isolation: "worktree" — not a git repo, no commits yet, or `git worktree add` failed. ' +
-          'Initialize git and commit at least once, or omit `isolation`.',
-        );
+        throw err;
       }
       record.worktree = wt;
       worktreeCwd = wt.path;
@@ -530,6 +534,10 @@ export class AgentManager {
         signal: record.abortController!.signal,
         hooks: this.hooks,
         spawnedAt: record.spawnedAt,
+        onInitialModelName: (name) => {
+          if (record.invocation) record.invocation.modelName = name;
+          else if (name !== undefined) record.invocation = { modelName: name };
+        },
         onContextBuilt: (timestamp) => {
           record.contextBuiltAt = timestamp;
         },

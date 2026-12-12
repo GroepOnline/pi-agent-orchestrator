@@ -7,8 +7,10 @@ import {
   applySettings,
   capturedDispatchNotices,
   extractCapturedDispatchLimits,
+  GEMINI4_ROLE_MODEL_PRESET,
   loadSettings,
   persistToastFor,
+  resolveRoleModel,
   type SettingsAppliers,
   saveAndEmitChanged,
   saveSettings,
@@ -812,5 +814,122 @@ describe("captured-dispatch limit notices", () => {
       perAgentTokenLimit: 20_000,
     });
     expect(capturedDispatchNotices(previous, next)).toEqual([]);
+  });
+});
+
+describe("role-tiered model settings (bossModel, workerModel, validatorModel)", () => {
+  let globalDir: string;
+  let projectDir: string;
+  let originalAgentDirEnv: string | undefined;
+
+  beforeEach(() => {
+    globalDir = mkdtempSync(join(tmpdir(), "pi-role-models-global-"));
+    projectDir = mkdtempSync(join(tmpdir(), "pi-role-models-project-"));
+    originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = globalDir;
+  });
+
+  afterEach(() => {
+    if (originalAgentDirEnv === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+    }
+    rmSync(globalDir, { recursive: true, force: true });
+    rmSync(projectDir, { recursive: true, force: true });
+  });
+
+  it("exposes recommended Gemini 4 Neon / Hydrogen role model preset", () => {
+    expect(GEMINI4_ROLE_MODEL_PRESET).toEqual({
+      bossModel: "google/gemini-4-neon",
+      workerModel: "google/gemini-4-hydrogen",
+      validatorModel: "google/gemini-4-neon",
+    });
+  });
+
+  it("round-trips bossModel, workerModel, and validatorModel through save + load", () => {
+    saveSettings(
+      {
+        subagentModel: "anthropic/claude-haiku-4-5",
+        bossModel: GEMINI4_ROLE_MODEL_PRESET.bossModel,
+        workerModel: GEMINI4_ROLE_MODEL_PRESET.workerModel,
+        validatorModel: GEMINI4_ROLE_MODEL_PRESET.validatorModel,
+      },
+      projectDir,
+    );
+    expect(loadSettings(projectDir)).toEqual({
+      subagentModel: "anthropic/claude-haiku-4-5",
+      bossModel: "google/gemini-4-neon",
+      workerModel: "google/gemini-4-hydrogen",
+      validatorModel: "google/gemini-4-neon",
+    });
+  });
+
+  it("accepts 'inherit' and drops malformed role-tiered model values silently", () => {
+    const dir = join(projectDir, ".pi");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "subagents.json"),
+      JSON.stringify({
+        bossModel: "inherit",
+        workerModel: "not-a-valid-pin",
+        validatorModel: "/missing-provider",
+      }),
+      "utf-8",
+    );
+    expect(loadSettings(projectDir)).toEqual({ bossModel: "inherit" });
+  });
+
+  it("preserves role-tiered model settings across saveAndEmitChanged menu saves", () => {
+    saveSettings(
+      {
+        bossModel: "google/gemini-4-neon",
+        workerModel: "google/gemini-4-hydrogen",
+        validatorModel: "google/gemini-4-neon",
+      },
+      projectDir,
+    );
+    const emit = vi.fn();
+    saveAndEmitChanged({ maxConcurrent: 6 }, "Updated", emit, projectDir);
+    expect(loadSettings(projectDir)).toEqual({
+      maxConcurrent: 6,
+      bossModel: "google/gemini-4-neon",
+      workerModel: "google/gemini-4-hydrogen",
+      validatorModel: "google/gemini-4-neon",
+    });
+  });
+
+  it("clears a project role-model override while preserving the global default", () => {
+    writeFileSync(
+      join(globalDir, "subagents.json"),
+      JSON.stringify({ workerModel: "google/global-worker" }),
+      "utf-8",
+    );
+    saveSettings({ workerModel: "google/project-worker" }, projectDir);
+    expect(loadSettings(projectDir).workerModel).toBe("google/project-worker");
+
+    saveAndEmitChanged({ workerModel: undefined }, "Reset", vi.fn(), projectDir);
+
+    const projectRaw = JSON.parse(readFileSync(join(projectDir, ".pi", "subagents.json"), "utf-8"));
+    expect(Object.hasOwn(projectRaw, "workerModel")).toBe(false);
+    expect(loadSettings(projectDir).workerModel).toBe("google/global-worker");
+  });
+
+  it("resolveRoleModel prefers role-specific override and falls back to subagentModel", () => {
+    const tiered = {
+      subagentModel: "anthropic/claude-haiku-4-5",
+      bossModel: "google/gemini-4-neon",
+      workerModel: "google/gemini-4-hydrogen",
+      validatorModel: "google/gemini-4-neon",
+    };
+    expect(resolveRoleModel(tiered, "boss")).toBe("google/gemini-4-neon");
+    expect(resolveRoleModel(tiered, "worker")).toBe("google/gemini-4-hydrogen");
+    expect(resolveRoleModel(tiered, "validator")).toBe("google/gemini-4-neon");
+
+    const legacyOnly = { subagentModel: "anthropic/claude-haiku-4-5" };
+    expect(resolveRoleModel(legacyOnly, "boss")).toBe("anthropic/claude-haiku-4-5");
+    expect(resolveRoleModel(legacyOnly, "worker")).toBe("anthropic/claude-haiku-4-5");
+    expect(resolveRoleModel(legacyOnly, "validator")).toBeUndefined();
+    expect(resolveRoleModel(undefined, "validator")).toBeUndefined();
   });
 });

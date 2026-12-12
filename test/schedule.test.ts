@@ -452,6 +452,8 @@ describe("SubagentScheduler — fire path", () => {
     expect(pi.events.emit).toHaveBeenCalledWith("subagents:scheduled", expect.objectContaining({
       type: "error", jobId: job.id, error: "no slots",
     }));
+    expect(scheduler.list().find(j => j.id === job.id)?.enabled).toBe(false);
+    expect(scheduler.getNextRun(job.id)).toBeUndefined();
   });
 
   // ── Status reflection from record.status (regression for bug #1) ────

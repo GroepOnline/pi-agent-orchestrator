@@ -181,6 +181,42 @@ Max thinking.`);
     expect(result.get("maxthink")!.thinking).toBe("max");
   });
 
+  it("disables only an agent with an unrecognized model_role", async () => {
+    writeAgent("badrole", `---
+model_role: Worker
+---
+
+Bad role.`);
+    writeAgent("goodrole", `---
+model_role: worker
+---
+
+Good role.`);
+
+    const result = await loadCustomAgents(tmpDir);
+    expect(result.get("badrole")!.enabled).toBe(false);
+    expect(result.get("badrole")!.modelRole).toBeUndefined();
+    expect(result.get("goodrole")!.enabled).toBe(true);
+    expect(result.get("goodrole")!.modelRole).toBe("worker");
+  });
+
+  it("loads valid boss and worker model roles", async () => {
+    writeAgent("boss-agent", `---
+model_role: boss
+---
+
+Boss.`);
+    writeAgent("worker-agent", `---
+model_role: worker
+---
+
+Worker.`);
+
+    const result = await loadCustomAgents(tmpDir);
+    expect(result.get("boss-agent")!.modelRole).toBe("boss");
+    expect(result.get("worker-agent")!.modelRole).toBe("worker");
+  });
+
   it("accepts max_turns: 0 as unlimited", async () => {
     writeAgent("unlimited", `---
 max_turns: 0

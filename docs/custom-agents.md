@@ -64,6 +64,7 @@ Subdirectories are explicitly ignored. Symlink references are skipped.
 | `disallowed_tools` | CSV | none | Hard floor nullification block. Trumps availability. |
 | `extensions` | boolean / CSV / `none` | `true` | Module access. Set `false`/`none` for zero expansion. |
 | `skills` | boolean / CSV / `none` | `true` | Skill primitive preload list. |
+| `model_role` | `boss` or `worker` | unset | Opt a custom agent into the matching model override from `.pi/subagents.json`. The built-in general-purpose agent uses the worker tier. |
 | `model` | string | host default | Model execution override. Resolves via host registry. Tool `params.model` overrides profile when set. |
 | `thinking` | string | none | Inference effort: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`. Tool `params.thinking` overrides profile when set. |
 | `max_turns` | number | host default | Maximum bounded turn integer (`0` = infinite). |

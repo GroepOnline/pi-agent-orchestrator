@@ -23,6 +23,8 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { isAbortError } from "./abort-wait.js";
+import { invocationModelName } from "./agent-model-label.js";
+import { isFreeModel, selectInitialAgentModel } from "./agent-model-selection.js";
 import { getPromptCompressionLevel, isFreeModelsOnly } from "./agent-registry.js";
 import {
   runAdversarialValidation,
@@ -38,7 +40,10 @@ import { type HookRegistry, normalizeHookResponse } from "./hooks.js";
 import { logger } from "./logger.js";
 import { buildMemoryBlock, buildReadOnlyMemoryBlock } from "./memory.js";
 import { buildAgentPrompt, type PromptExtras } from "./prompts.js";
-import { loadSettings } from "./settings.js";
+
+export { isFreeModel, resolveConfiguredModel } from "./agent-model-selection.js";
+
+import { loadSettings, resolveRoleModel } from "./settings.js";
 import { preloadSkills } from "./skill-loader.js";
 import {
   type AgentAbortReason,
@@ -188,13 +193,6 @@ export function isModelAuthFailure(message: string): boolean {
     || /auth(?:entication|orization)?\s+(?:failed|required|error|denied)/i.test(message)
     || /User not found/i.test(message)
   );
-}
-
-/** True when a pi-ai Model has zero cost on every dimension (free tier). */
-export function isFreeModel(model: Model<Api>): boolean {
-  const cost = (model as unknown as { cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number } }).cost;
-  if (!cost) return false;
-  return (cost.input ?? 0) === 0 && (cost.output ?? 0) === 0 && (cost.cacheRead ?? 0) === 0 && (cost.cacheWrite ?? 0) === 0;
 }
 
 /** Build ordered fallback candidates excluding the failed model. */
@@ -350,63 +348,6 @@ async function promptWithCircuitBreaker(
 // Model Resolution
 // ============================================================================
 
-let _cachedRegistry: unknown = null;
-let _cachedKeys: Set<string> | null = null;
-
-function getAvailableKeys(
-  registry: { getAvailable?(): Model<Api>[] },
-): Set<string> | undefined {
-  if (registry === _cachedRegistry && _cachedKeys) return _cachedKeys;
-  const available = registry.getAvailable?.();
-  if (!available) return undefined;
-  _cachedKeys = new Set(available.map((m) => `${m.provider}/${m.id}`));
-  _cachedRegistry = registry;
-  return _cachedKeys;
-}
-
-/**
- * Resolve the effective configured model string for a spawned agent.
- *
- * A `subagentModel` setting overrides the agent's own configured model:
- * - `"inherit"` → `undefined`, so `resolveDefaultModel` falls back to the
- *   session-default (parent) model. This is the escape hatch when a built-in
- *   read-only agent's pinned model is unreachable (e.g. provider 401).
- * - any other non-empty string → used verbatim as a `provider/modelId`.
- * - `undefined` → the agent's own configured model is used (current behavior).
- */
-export function resolveConfiguredModel(
-  subagentModelSetting: string | undefined,
-  agentModel: string | undefined,
-): string | undefined {
-  if (subagentModelSetting === "inherit") return undefined;
-  return subagentModelSetting ?? agentModel;
-}
-
-function resolveDefaultModel(
-  parentModel: Model<Api> | undefined,
-  registry: {
-    find(provider: string, modelId: string): Model<Api> | undefined;
-    getAvailable?(): Model<Api>[];
-  },
-  configModel?: string,
-): Model<Api> | undefined {
-  if (configModel) {
-    const slashIdx = configModel.indexOf("/");
-    if (slashIdx !== -1) {
-      const provider = configModel.slice(0, slashIdx);
-      const modelId = configModel.slice(slashIdx + 1);
-
-      const availableKeys = getAvailableKeys(registry);
-      const isAvailable = (p: string, id: string) =>
-        !availableKeys || availableKeys.has(`${p}/${id}`);
-
-      const found = registry.find(provider, modelId);
-      if (found && isAvailable(provider, modelId)) return found;
-    }
-  }
-  return parentModel;
-}
-
 // ============================================================================
 // Types
 // ============================================================================
@@ -451,6 +392,7 @@ export interface RunOptions {
   correlationId?: string;
   hooks?: HookRegistry;
   spawnedAt?: number;
+  onInitialModelName?: (name: string | undefined) => void;
   onContextBuilt?: (timestamp: number) => void;
   /** Resource quotas for this run. */
   quotas?: ResourceQuotas;
@@ -639,7 +581,7 @@ export async function runAgent(
   // Early exit: check level limit
   const currentLevel = options.currentLevel ?? 0;
   const depthLimit = options.levelLimit ?? 5;
-  if (currentLevel >= depthLimit) {
+  if (currentLevel > depthLimit) {
     throw new AgentRunnerError(
       `Max agent depth reached (${currentLevel}/${depthLimit})`,
       "depth_exceeded",
@@ -748,57 +690,18 @@ export async function runAgent(
   });
   await loader.reload();
 
-  // Resolve model with circuit breaker. A `subagentModel` setting can override
-  // the agent's configured model ("inherit" falls back to the session-default
-  // model; "provider/modelId" pins a specific one). Lets read-only agents move
-  // off a broken configured model without a code change.
-  const configuredModel = resolveConfiguredModel(
-    loadSettings(effectiveCwd).subagentModel,
-    agentConfig?.model,
-  );
-  let model = options.model ?? resolveDefaultModel(
-    ctx.model, ctx.modelRegistry, configuredModel,
-  );
-
+  // Role overrides apply to the execution agent and explicitly opted-in
+  // profiles. Other agents retain the existing global/per-agent precedence.
+  const loadedSettings = loadSettings(ctx.cwd);
+  const model = selectInitialAgentModel({
+    ctx, type, profile: agentConfig, settings: loadedSettings, override: options.model,
+    freeOnly: isFreeModelsOnly(), logSelection: options,
+  });
   if (!model) {
-    throw new AgentRunnerError(
-      "No model available for agent execution",
-      "model_unavailable",
-    );
+    throw new AgentRunnerError("No model available for agent execution", "model_unavailable");
   }
 
-  // Session-only gate: when free-only is on, swap a paid model for a free one
-  // before any prompt is sent. Prefers the parent model when it is free, then
-  // the first available free model. This keeps the session within the free tier
-  // without needing to rewrite persisted subagentModel settings.
-  if (isFreeModelsOnly() && !isFreeModel(model!)) {
-    const freeOnlyParent = ctx.model && isFreeModel(ctx.model) ? ctx.model : undefined;
-    if (freeOnlyParent && modelKey(freeOnlyParent) !== modelKey(model!)) {
-      logger.warn("Free-only mode: swapping paid model for free parent", {
-        agentId: options.agentId ?? "unknown",
-        from: modelKey(model!),
-        to: modelKey(freeOnlyParent),
-      });
-      model = freeOnlyParent;
-    } else {
-      const avail = ctx.modelRegistry.getAvailable?.() ?? ctx.modelRegistry.getAll();
-      const freeAlt = avail.find((m) => isFreeModel(m) && modelKey(m) !== modelKey(model!));
-      if (freeAlt) {
-        logger.warn("Free-only mode: swapping paid model for free alternative", {
-          agentId: options.agentId ?? "unknown",
-          from: modelKey(model!),
-          to: modelKey(freeAlt),
-        });
-        model = freeAlt;
-      } else {
-        logger.warn("Free-only mode: no free alternative found, using paid model", {
-          agentId: options.agentId ?? "unknown",
-          model: modelKey(model!),
-        });
-      }
-    }
-  }
-
+  options.onInitialModelName?.(invocationModelName(model, ctx.model));
   const thinkingLevel = options.thinkingLevel ?? agentConfig?.thinking;
 
   const sessionOpts: Parameters<typeof createAgentSession>[0] = {
@@ -1070,8 +973,8 @@ export async function runAgent(
   let gatedResponseText = "";
   let exhaustedModelError: string | undefined;
 
+  let activeWorkerModel: Model<Api> = model;
   try {
-    let currentModelForRetry: Model<Api> = model!;
     let soft: string | undefined;
     try {
       await promptWithCircuitBreaker(session, effectivePrompt);
@@ -1098,13 +1001,13 @@ export async function runAgent(
     // or output was already produced.
     const shouldFallback = (!options.model || isFreeModelsOnly()) && !gatedResponseText && !!soft && isModelFailureMessage(soft);
     if (shouldFallback) {
-      const candidates = getFallbackModels(currentModelForRetry, ctx.modelRegistry, ctx.model, isFreeModelsOnly());
+      const candidates = getFallbackModels(activeWorkerModel, ctx.modelRegistry, ctx.model, isFreeModelsOnly());
       let lastErr: string | undefined = soft;
       for (const candidate of candidates) {
-        if (modelKey(candidate) === modelKey(currentModelForRetry)) continue;
+        if (modelKey(candidate) === modelKey(activeWorkerModel)) continue;
         logger.warn("Model failed; retrying with fallback model", {
           agentId: options.agentId ?? "unknown",
-          from: modelKey(currentModelForRetry),
+          from: modelKey(activeWorkerModel),
           to: modelKey(candidate),
           error: lastErr,
           freeOnly: isFreeModelsOnly(),
@@ -1112,7 +1015,7 @@ export async function runAgent(
         try {
           if (lastErr) await rateLimitBackoff(lastErr);
           await session.setModel(candidate);
-          currentModelForRetry = candidate;
+          activeWorkerModel = candidate;
           await promptWithCircuitBreaker(session, effectivePrompt, { allowWhenOpen: true });
           gatedResponseText = collector.getText().trim() || getLastAssistantText(session);
           const nextErr = !aborted && !options.signal?.aborted ? getLastAssistantError(session) : undefined;
@@ -1292,7 +1195,9 @@ export async function runAgent(
       options.agentId ?? "unknown",
       {
         pi: options.pi,
-        model: options.model,
+        model: activeWorkerModel,
+        cwd: effectiveCwd,
+        validatorModelSetting: resolveRoleModel(loadedSettings, "validator"),
         signal: options.signal,
         hooks: options.hooks,
         onToolActivity: options.onToolActivity,
@@ -1303,7 +1208,12 @@ export async function runAgent(
         resumeAgent,
       },
     );
-    responseText = result.responseText;
+    if (result.responseText !== responseText && agentConfig?.handoff) {
+      handoff = parseHandoff(result.responseText) ?? undefined;
+      responseText = handoff ? renderHandoffForParent(handoff) : result.responseText;
+    } else {
+      responseText = result.responseText;
+    }
     validationResults = result.validationResults;
     validated = result.validated;
   }

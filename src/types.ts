@@ -76,6 +76,7 @@ export interface AgentConfig {
     /** true = inherit all, string[] = only listed, false = none */
     skills: true | readonly string[] | false;
     model?: string;
+    modelRole?: "boss" | "worker";
     thinking?: ThinkingLevel;
     maxTurns?: number;
     systemPrompt: string;
@@ -192,7 +193,7 @@ export interface AgentRecord {
      * (success or aborted).
      */
     lastCompaction?: CompactionSnapshot;
-    /** Resolved spawn params, captured for UI display. Fixed at spawn time. */
+    /** Resolved spawn params, captured for UI display. The model preview is refreshed at execution start. */
     invocation?: AgentInvocation;
     /** Validation results if validators were configured */
     validationResults?: ValidationResult[];

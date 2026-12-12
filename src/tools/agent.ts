@@ -4,7 +4,9 @@ import { type AgentToolResult, defineTool, getAgentDir } from "@earendil-works/p
 import { Type } from "@sinclair/typebox";
 import { waitForPromiseOrAbort } from "../abort-wait.js";
 import type { AgentManager } from "../agent-manager.js";
-import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
+import { invocationModelName } from "../agent-model-label.js";
+import { selectInitialAgentModel } from "../agent-model-selection.js";
+import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isFreeModelsOnly, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
 import { getAgentConfig, getAvailableTypes, resolveType } from "../agent-types.js";
 import type { BatchOrchestrator } from "../batch-orchestrator.js";
@@ -15,6 +17,7 @@ import { logger } from "../logger.js";
 import { resolveModel } from "../model-resolver.js";
 import { formatMidFanoutFailureReport, type OrchestrationDecision, resolveOrchestrationMode } from "../orchestration-dispatch.js";
 import { createOutputFilePath, streamToOutputFile, writeInitialEntry } from "../output-file.js";
+import { loadSettings, resolveRoleModel } from "../settings.js";
 import {
   buildDetails, createActivityTracker, formatLifetimeTokens,
   getStatusNote, textResult,
@@ -661,9 +664,12 @@ Guidelines:
 
       const resolvedConfig = resolveAgentInvocationConfig(customConfig, params);
 
-      // Explicit tool-call model/thinking values override agent-profile defaults.
-      let model = piCtx.model;
-      if (resolvedConfig.modelInput) {
+      // A caller pin wins. A profile is a default, not an override of a role pin.
+      const settings = loadSettings(piCtx.cwd);
+      const role = customConfig?.modelRole ?? (subagentType === "general-purpose" ? "worker" : undefined);
+      const rolePin = role ? resolveRoleModel(settings, role) : undefined;
+      let model: typeof piCtx.model;
+      if (resolvedConfig.modelInput && (resolvedConfig.modelFromParams || !rolePin)) {
         const resolvedModel = resolveModel(resolvedConfig.modelInput, piCtx.modelRegistry);
         if (typeof resolvedModel === "string") {
           if (resolvedConfig.modelFromParams) return textResult(resolvedModel);
@@ -678,11 +684,11 @@ Guidelines:
       const isolated = resolvedConfig.isolated;
       const isolation = resolvedConfig.isolation;
 
-      const parentModelId = piCtx.model?.id;
-      const effectiveModelId = model?.id;
-      const modelName = effectiveModelId && effectiveModelId !== parentModelId
-        ? (model?.name ?? effectiveModelId).replace(/^Claude\s+/i, "").toLowerCase()
-        : undefined;
+      const preview = selectInitialAgentModel({
+        ctx: piCtx, type: subagentType, profile: customConfig, settings, override: model,
+        freeOnly: isFreeModelsOnly(),
+      });
+      const modelName = invocationModelName(preview, piCtx.model);
       const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurns());
       const agentInvocation: AgentInvocation = {
         modelName,

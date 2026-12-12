@@ -9,10 +9,11 @@ import {
 } from "../agent-registry.js";
 import type { SubagentScheduler } from "../schedule.js";
 import type { SettingsGetters, SettingsSetters } from "../settings.js";
-import { saveAndEmitChanged } from "../settings.js";
+import { loadSettings, saveAndEmitChanged } from "../settings.js";
 import type { JoinMode, PromptCompressionLevel } from "../types.js";
 import {
   buildSettingEntries,
+  type ModelOverrides,
   type SettingsUiDeps,
 } from "./settings-schema.js";
 import { buildSettingsSnapshot } from "./settings-snapshot.js";
@@ -29,7 +30,8 @@ export async function showSettings(
 ): Promise<void> {
   const deps: SettingsUiDeps = {
     pi, manager, scheduler, getters, setters,
-    notifyApplied: (c, message) => notifyApplied(c, pi, manager, getters, message),
+    modelOverrides: loadSettings(ctx.cwd),
+    notifyApplied: (c, message, modelOverrides) => notifyApplied(c, pi, manager, getters, message, modelOverrides),
   };
 
   const entries = buildSettingEntries({
@@ -182,12 +184,14 @@ export function notifyApplied(
   manager: AgentManager,
   getters: SettingsGetters,
   successMessage: string,
+  modelOverrides?: ModelOverrides,
 ): void {
-  const snapshot = buildSettingsSnapshot(manager, getters);
+  const snapshot = buildSettingsSnapshot(manager, getters, modelOverrides);
   const { message, level } = saveAndEmitChanged(
     snapshot,
     successMessage,
     (event, payload) => pi.events.emit(event, payload),
+    ctx.cwd,
   );
   ctx.ui.notify(message, level);
 }
