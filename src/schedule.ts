@@ -20,11 +20,14 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Cron } from "croner";
 import type { AgentManager } from "./agent-manager.js";
+import { resolveTurnBudget } from "./agent-runner.js";
+import { getAgentConfig } from "./agent-types.js";
 import { logger } from "./logger.js";
 import { resolveModel } from "./model-resolver.js";
-
 import type { ScheduleStore } from "./schedule-store.js";
+import { createActivityTracker } from "./tool-result-helpers.js";
 import type { IsolationMode, ScheduledSubagent, SubagentType, ThinkingLevel } from "./types.js";
+import type { AgentActivity } from "./ui/agent-ui-types.js";
 
 // CVE-005 FIX: Schedule input bounds
 const MAX_INTERVAL = 2147483647;   // ~24.8 days (setTimeout limit)
@@ -74,6 +77,8 @@ export class SubagentScheduler {
   private pi: ExtensionAPI | undefined;
   private ctx: ExtensionContext | undefined;
   private manager: AgentManager | undefined;
+
+  constructor(private readonly agentActivity?: Map<string, AgentActivity>) {}
 
   /** Start the scheduler: bind to a session's store and arm enabled jobs. */
   async start(pi: ExtensionAPI, ctx: ExtensionContext, manager: AgentManager, store: ScheduleStore): Promise<void> {
@@ -361,6 +366,7 @@ export class SubagentScheduler {
       if (typeof r !== "string") resolvedModel = r;
     }
 
+    const tracker = this.agentActivity ? createActivityTracker(resolveTurnBudget(job.max_turns, getAgentConfig(job.subagent_type)?.maxTurns)) : undefined;
     const finalize = async (status: "success" | "error") => {
       const current = store.get(id);
       const isOneShot = current?.scheduleType === "once";
@@ -392,6 +398,7 @@ export class SubagentScheduler {
         isolated: job.isolated,
         thinkingLevel: job.thinking,
         isolation: job.isolation,
+        ...(tracker?.callbacks ?? {}),
       });
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
@@ -400,6 +407,7 @@ export class SubagentScheduler {
       return;
     }
 
+    if (tracker) this.agentActivity?.set(agentId, tracker.state);
     this.emit({ type: "fired", jobId: id, agentId, name: job.name });
 
     const record = manager.getRecord(agentId);

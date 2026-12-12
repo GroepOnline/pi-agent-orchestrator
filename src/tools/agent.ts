@@ -26,9 +26,13 @@ import type { AgentInvocation, AgentRecord, IsolationMode, SubagentType, Thinkin
 import { buildInvocationTags, describeActivity, formatMs, formatTurns, getDisplayName, getPromptModeLabel } from "../ui/agent-format.js";
 import type { AgentDetails, UICtx } from "../ui/agent-ui-types.js";
 import { getSpinnerFrame } from "../ui/animation.js";
+import { frameIndexAt, getMotionClock, MOTION } from "../ui/motion.js";
 import type { Theme } from "../ui/theme.js";
 import { Text } from "../ui/tui-shim.js";
 import type { ToolContext } from "./context.js";
+
+/** Unique lease key per foreground spinner (stable for its lifetime). */
+let foregroundSpinnerCount = 0;
 
 // ---- Extracted helpers (testable independently) ----
 
@@ -919,9 +923,9 @@ Guidelines:
       }
 
       // Foreground (synchronous) execution — stream progress via onUpdate
-      let spinnerFrame = 0;
       const startedAt = Date.now();
       let fgId: string | undefined;
+      const spinnerFrame = () => frameIndexAt(startedAt, Date.now(), MOTION.frame.primary);
 
       const streamUpdate = () => {
         const details: AgentDetails = {
@@ -933,7 +937,7 @@ Guidelines:
           durationMs: Date.now() - startedAt,
           status: "running",
           activity: describeActivity(fgState.activeTools, fgState.responseText),
-          spinnerFrame,
+          spinnerFrame: spinnerFrame(),
         };
         onUpdate?.({
           content: [{ type: "text", text: `${fgState.toolUses} tool uses...` }],
@@ -955,11 +959,14 @@ Guidelines:
         }
       });
 
-      // Animate spinner at ~80ms (smooth rotation through 10 braille frames)
-      const spinnerInterval = setInterval(() => {
-        spinnerFrame++;
-        streamUpdate();
-      }, 80);
+      // Animate on the shared motion clock (smooth braille rotation). The
+      // frame index is time-derived, so a late tick advances the glyph further
+      // along the sequence rather than replaying missed frames.
+      const stopSpinner = getMotionClock().lease(
+        `agent-tool-spinner:${++foregroundSpinnerCount}`,
+        MOTION.frame.primary,
+        () => streamUpdate(),
+      );
 
       streamUpdate();
 
@@ -981,11 +988,11 @@ Guidelines:
           ...fgCallbacks,
         });
       } catch (err) {
-        clearInterval(spinnerInterval);
+        stopSpinner();
         return textResult(err instanceof Error ? err.message : String(err));
       }
 
-      clearInterval(spinnerInterval);
+      stopSpinner();
 
       // Clean up foreground agent from widgets
       if (fgId) {

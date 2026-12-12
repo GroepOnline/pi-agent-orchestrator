@@ -92,6 +92,7 @@ import {
 } from "../src/dispatch-history.js";
 import { type AgentToolParams, createAgentTool } from "../src/tools/agent.js";
 import type { ToolContext } from "../src/tools/context.js";
+import { getMotionClock } from "../src/ui/motion.js";
 
 // ---- Test harness ----
 
@@ -445,6 +446,47 @@ describe("orchestration-dispatch integration — Agent tool end-to-end", () => {
     );
 
     expect(vi.mocked(runAgent).mock.calls[0]?.[3].model).toBe(explicitModel);
+  });
+
+
+  it("single foreground run releases its motion-clock spinner lease on resolve and on failure", async () => {
+    setOrchestrationMode("single");
+    const clock = getMotionClock();
+    clock.cancelAll();
+
+    const resolvers: (() => void)[] = [];
+    installRunAgentMock("done", { deferred: { resolvers } });
+    const { ctx, piCtx } = buildToolContext();
+    const tool = createAgentTool(ctx);
+    const run = tool.execute!(
+      "call-resolve",
+      { subagent_type: "general-purpose", prompt: "do work", description: "do work" },
+      undefined,
+      undefined,
+      piCtx,
+    );
+    // Mid-run: the foreground spinner must hold a clock lease while the agent
+    // is in flight — otherwise the `size === 0` assertions below would also
+    // pass when the lease was never taken.
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+    expect(clock.size).toBe(1);
+    resolvers[0]!();
+    await run;
+    expect(clock.size).toBe(0);
+
+    installRunAgentMock("spawn blew up", { throwAt: 0 });
+    const second = buildToolContext();
+    const tool2 = createAgentTool(second.ctx);
+    await tool2.execute!(
+      "call-reject",
+      { subagent_type: "general-purpose", prompt: "do work", description: "do work" },
+      undefined,
+      undefined,
+      second.piCtx,
+    );
+    expect(clock.size).toBe(0);
+
+    clock.cancelAll();
   });
 
   it("auto mode routes a planner-style prompt to crew", async () => {

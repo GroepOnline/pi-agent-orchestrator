@@ -428,7 +428,7 @@ export default async function (pi: ExtensionAPI) {
   // Session-scoped: store is constructed inside session_start once sessionId
   // is available. Mirrors pi-chonky-tasks's session-scoped task store —
   // schedules reset on /new, restore on /resume.
-  const scheduler = new SubagentScheduler();
+  const scheduler = new SubagentScheduler(agentActivity);
 
   async function startScheduler(ctx: ExtensionContext) {
     try {

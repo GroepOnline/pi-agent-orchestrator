@@ -22,7 +22,8 @@ If you are new to the project, start with [Getting started](./getting-started.md
 | [Agentic loop spec](./agentic-loop-spec.md) | Dispatch → execute → validate → handoff loop model |
 | [Orchestra execution contract](./orchestra-execution-contract.md) | Higher-level workflow guarantees and evidence expectations |
 | [Prompt compression](./prompt-compression.md) | Static prompt compression profiles and exact scope |
-| [Motion profiles](./motion-profiles.md) | UI motion and rendering behavior |
+| [Motion system](./motion-system.md) | The motion engine: one clock, tokens, easing, time-based phase |
+| [Motion profiles](./motion-profiles.md) | Glyph packs and semantic agent identities |
 | [Handoff docs](./handoff/) | Structured transfer formats and handoff-specific notes |
 
 ## Operations and diagnostics

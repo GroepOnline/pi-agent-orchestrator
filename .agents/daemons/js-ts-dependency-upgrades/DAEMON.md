@@ -26,7 +26,7 @@ This daemon runs on the Pi Orchestra schedule system via its `trigger` frontmatt
 - **Orchestra monitoring:** View active schedules in the dashboard via `z` (schedule view) or `/agents → Scheduled jobs`
 - **Toggle:** Enable/disable via `/agents → Settings → Scheduling`
 - **Persistence:** Schedule state is stored in `.pi/subagent-schedules/<sessionId>.json`
-- **Limits:** Max 2 PRs per run (runtime + dev), max 20 packages per PR
+- **Batch size:** Max 20 packages per PR; split independent changes into focused PRs when needed
 - **No-op behavior:** Silently no-ops when no upgrades available, configuration is incomplete, or verification can't run safely
 
 ## Configuration
@@ -67,12 +67,9 @@ Run the configured outdated scan before choosing updates. Use the configured run
 
 ## PR policy
 
-Create or update at most two pull requests per run:
+Create or update focused pull requests for runtime and development dependency patch/minor updates. Keep both dependency types separate. Use additional PRs when needed for independent batches, and keep related packages together when they need to be verified as a unit.
 
-1. runtime dependency patch/minor updates
-2. development dependency patch/minor updates
-
-Use the configured branch and title for each dependency bucket.
+Use the configured branch and title for the first PR in a dependency bucket. For additional batches, use a stable descriptive suffix in the branch and title. Reuse the matching open PR when one already exists for that batch.
 
 Apply labels per bucket pull request:
 
@@ -102,7 +99,6 @@ If verification fails and the fix is not a small dependency-related adjustment, 
 
 ## Limits
 
-- Max open pull requests created or updated per run: 2
 - Max packages per grouped pull request: 20
 - No changes outside dependency manifests, lockfiles, and minimal generated dependency metadata unless the pull request is explicitly marked draft with rationale
 

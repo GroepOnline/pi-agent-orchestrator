@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRecord } from "../src/types.js";
-import type { AgentActivity } from "../src/ui/agent-ui-types.js";
+import type { AgentActivity, UICtx } from "../src/ui/agent-ui-types.js";
 import type { Theme } from "../src/ui/theme.js";
 
 // ── Mock AgentManager ─────────────────────────────────────────────────────────
@@ -21,8 +21,8 @@ class MockAgentManager {
 
 function createMockUiCtx() {
   return {
-    setWidget: vi.fn(),
-    setStatus: vi.fn(),
+    setWidget: vi.fn<UICtx["setWidget"]>(),
+    setStatus: vi.fn<UICtx["setStatus"]>(),
   };
 }
 
@@ -356,7 +356,7 @@ describe("AgentWidget — adaptive refresh interval", () => {
   });
 
   it("switches to idle interval when all agents are finished", () => {
-    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() })]);
+    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() - 2_000 })]);
     widget.ensureTimer();
     widget.update(); // triggers snapshot change → adaptive interval
 
@@ -366,14 +366,14 @@ describe("AgentWidget — adaptive refresh interval", () => {
 
   it("transitions from idle to active when new running agent appears", () => {
     // Start with completed agents
-    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() })]);
+    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() - 2_000 })]);
     widget.ensureTimer();
     widget.update();
     expect(widget.currentIntervalMs).toBe(1000);
 
     // Add a running agent → snapshot changes → re-evaluate interval
     manager.setAgents([
-      mockRecord({ status: "completed", completedAt: Date.now() }),
+      mockRecord({ status: "completed", completedAt: Date.now() - 2_000 }),
       mockRecord({ status: "running" }),
     ]);
     widget.update();
@@ -388,7 +388,7 @@ describe("AgentWidget — adaptive refresh interval", () => {
     expect(widget.currentIntervalMs).toBe(160);
 
     // Add completed, remove running
-    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() })]);
+    manager.setAgents([mockRecord({ status: "completed", completedAt: Date.now() - 2_000 })]);
     widget.update();
     expect(widget.currentIntervalMs).toBe(1000);
   });
@@ -402,6 +402,37 @@ describe("AgentWidget — adaptive refresh interval", () => {
     // Same snapshot → no interval change
     widget.update();
     expect(widget.widgetInterval).toBe(interval1); // Same timer reference
+  });
+
+  it("keeps painting a recently completed agent through its settle window", () => {
+    vi.setSystemTime(10_000);
+    const running = mockRecord({ status: "running" });
+    manager.setAgents([running]);
+    widget.ensureTimer();
+    widget.update();
+
+    const factory = uiCtx.setWidget.mock.calls[0]?.[1];
+    if (!factory) throw new Error("widget factory missing");
+    const tui = { requestRender: vi.fn(), terminal: { columns: 120 } };
+    const component = factory(tui, testTheme);
+
+    manager.setAgents([{ ...running, status: "completed", completedAt: Date.now() }]);
+    widget.update();
+    expect(widget.currentIntervalMs).toBe(160);
+    tui.requestRender.mockClear();
+
+    vi.setSystemTime(10_000 + 320);
+    widget.update();
+    expect(tui.requestRender).toHaveBeenCalledTimes(1);
+    const rendered = component.render().join("\n");
+    expect(rendered).toContain("<dim>✓</dim>");
+    expect(rendered).not.toContain("<success>✓</success>");
+
+    tui.requestRender.mockClear();
+    vi.setSystemTime(10_000 + 800);
+    widget.update();
+    expect(widget.currentIntervalMs).toBe(1000);
+    expect(tui.requestRender).not.toHaveBeenCalled();
   });
 });
 

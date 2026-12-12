@@ -123,8 +123,10 @@ Skip with `git commit --no-verify` or `git push --no-verify`.
 ## Windows tests
 
 `schedule.test.ts` and `schedule-store.test.ts` have pre-existing flaky
-tests on Windows related to temp directory races. These are
-`continue-on-error` in CI and should not block your PR.
+tests on Windows related to temp directory races. Windows is excluded from
+the compatibility matrix, so there is no Windows CI leg to block your PR;
+treat local flakes in those two files as a known issue, not automatically as
+a regression in your change.
 
 ## Adding a built-in agent or setting
 

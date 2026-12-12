@@ -10,6 +10,7 @@ import {
   padVisible,
 } from "../theme.js";
 import { visibleWidth } from "../tui-shim.js";
+import { subCellFill } from "./progress.js";
 import type { DashboardRenderState } from "./types.js";
 
 type DashboardCounts = {
@@ -33,9 +34,14 @@ function countAgents(state: DashboardRenderState): DashboardCounts {
 function compactMeter(value: number, maximum: number, width: number, th: DashboardTheme): string {
   if (maximum <= 0) return "";
   const ratio = Math.max(0, Math.min(1, value / maximum));
-  const filled = Math.min(width, Math.round(ratio * width));
   const color = ratio >= 0.9 ? th.error : ratio >= 0.75 ? th.highlight : th.accent;
-  return `${color}${"■".repeat(filled)}${th.reset}${th.dim}${"·".repeat(width - filled)}${th.reset}`;
+  // Eighth-block fill: the meter advances within a cell instead of stepping a
+  // whole cell at a time, and its width never changes as usage grows.
+  const { full, partial } = subCellFill(value, maximum, width);
+  const partialGlyph = "▏▎▍▌▋▊▉"[Math.max(0, partial - 1)] ?? "";
+  const filledWidth = full + (partial > 0 ? 1 : 0);
+  const filled = `${"█".repeat(full)}${partial > 0 ? partialGlyph : ""}`;
+  return `${color}${filled}${th.reset}${th.dim}${"·".repeat(Math.max(0, width - filledWidth))}${th.reset}`;
 }
 
 function capacitySummary(manager: AgentManager | undefined, th: DashboardTheme, compact: boolean): string {

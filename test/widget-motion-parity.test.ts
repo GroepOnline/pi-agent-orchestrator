@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentRecord } from "../src/types.js";
 import { renderAgentWidget } from "../src/ui/agent-widget-renderer.js";
 import { getAgentSpinnerFrame, setSpinnerStyle } from "../src/ui/animation.js";
@@ -26,7 +26,10 @@ function agent(id: string, status: AgentRecord["status"]): AgentRecord {
   };
 }
 
-afterEach(() => setSpinnerStyle("orchestrator"));
+afterEach(() => {
+  vi.restoreAllMocks();
+  setSpinnerStyle("orchestrator");
+});
 
 describe("compact widget motion parity", () => {
   it("uses deterministic per-agent motion instead of one shared frame", () => {
@@ -70,4 +73,27 @@ describe("compact widget motion parity", () => {
     const later = renderAgentWidget({ ...input, frame: 999 });
     expect(later).toEqual(first);
   });
+  it("keeps completion emphasis settled when motion is disabled", () => {
+    const now = 1_800_000_000_000;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    setSpinnerStyle("none");
+    const colorTheme: Theme = {
+      fg: (color, text) => `[${color}]${text}[/]`,
+      bold: (text) => text,
+    };
+    const completed = agent("done-alpha", "completed");
+    completed.completedAt = now;
+    const lines = renderAgentWidget({
+      agents: [completed],
+      agentActivity: new Map(),
+      frame: 0,
+      shouldShowFinished: () => true,
+      theme: colorTheme,
+      tui: { terminal: { columns: 120 } },
+    });
+    const output = lines.join("\n");
+    expect(output).toContain("[dim]✓[/]");
+    expect(output).not.toContain("[success]✓[/]");
+  });
+
 });

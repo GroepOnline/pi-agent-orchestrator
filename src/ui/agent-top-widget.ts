@@ -21,12 +21,11 @@ import {
 } from "./agent-top-renderer.js";
 import type { AgentActivity, UICtx } from "./agent-ui-types.js";
 import { ERROR_STATUSES } from "./agent-widget-renderer.js";
+import { MOTION, resolveCadence } from "./motion.js";
 import { buildSnapshotHash } from "./snapshot-hash.js";
 import { getThemeColors } from "./theme.js";
 import type { TUI } from "./tui-shim.js";
 
-const ACTIVE_REFRESH_MS = 200;
-const IDLE_REFRESH_MS = 1000;
 const WIDGET_KEY = "agent-top";
 /** Max agent rows in the above-editor strip (keeps the session readable). */
 const WIDGET_PAGE_SIZE = 5;
@@ -52,7 +51,7 @@ export class AgentTopWidget {
     this.tick = new AdaptiveTick(
       () => Boolean(this.uiCtx) && !this.closed,
       () => this.update(),
-      ACTIVE_REFRESH_MS,
+      MOTION.cadence.widgetActive,
     );
   }
 
@@ -69,7 +68,7 @@ export class AgentTopWidget {
   }
 
   ensureTimer(): void {
-    this.tick.ensure(ACTIVE_REFRESH_MS);
+    this.tick.ensure(MOTION.cadence.widgetActive);
   }
 
   onTurnStart(): void {
@@ -124,12 +123,11 @@ export class AgentTopWidget {
   update(): void {
     if (this.closed || !this.uiCtx) return;
 
-    // Keep the idle tick alive while UI is bound so toggles / new agents are
-    // observed without a cross-layer refresh handler in agent-registry.
-    this.tick.setIntervalMs(IDLE_REFRESH_MS);
-    this.tick.ensure();
-
     if (!isShowAgentTopWidget()) {
+      // Keep the idle tick alive while UI is bound so toggles are observed
+      // without a cross-layer refresh handler in agent-registry.
+      this.tick.setIntervalMs(MOTION.cadence.widgetIdle);
+      this.tick.ensure();
       this.clearWidget();
       return;
     }
@@ -143,12 +141,19 @@ export class AgentTopWidget {
       if (!ids.has(id)) this.finishedTurnAge.delete(id);
     }
 
+    // One cadence decision per update — setting the interval twice per call
+    // would re-arm the lease twice and starve the tick.
+    this.tick.setIntervalMs(
+      agents.length === 0
+        ? MOTION.cadence.widgetIdle
+        : resolveCadence("widget", { agentCount: allAgents.length, hasActive }),
+    );
+    this.tick.ensure();
+
     if (agents.length === 0) {
       this.clearWidget();
       return;
     }
-
-    this.tick.setIntervalMs(hasActive ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS);
 
     const nextHash = buildSnapshotHash(agents);
     if (nextHash !== this.snapshotHash) {

@@ -101,13 +101,13 @@ The interval is adjusted dynamically: each timer tick checks `computeRefreshInte
 
 | Status | Interval | fps |
 |---|---|---|
-| Agents running/queued | 200ms | 5 |
+| Agents running/queued | 160ms | 6.25 |
 | All agents finished | 1000ms | 1 |
 
-The widget adjusts its interval when the snapshot changes (and thus a status transition has occurred). This happens via `currentIntervalMs` tracking: the timer is only restarted if the target interval actually differs from the current one.
+The widget recomputes its interval on every update and restarts the lease only if the target interval differs (`currentIntervalMs` tracking).
 
 ### Why these intervals
-- **200ms** is fast enough for smooth spinner animation and quick status updates
+- **160–200ms** is fast enough for smooth spinner animation and quick status updates
 - **1000ms** idle is slow enough to save CPU, but frequent enough to show a new spawn within 1 second
 - **100ms/150ms** for large agent lists because status transitions are more frequent with many agents
 
@@ -224,7 +224,7 @@ The `AgentActivity` map only grows while agents are active or just completed. Af
 |---|---|---|---|---|
 | Dashboard | Adaptive | Yes (16ms + microtask + coalesce) | Yes (snapshot) | 100–750ms |
 | AgentWidget | Adaptive (`AdaptiveTick`) | Spawn-batch 16ms | Yes (snapshot) | 160–1000ms |
-| AgentTopWidget | Adaptive (`AdaptiveTick`) | No | Yes (`buildSnapshotHash`) | 200–1000ms |
+| AgentTopWidget | Adaptive (`AdaptiveTick`) | No | Yes (`buildSnapshotHash`) | 160–1000ms |
 | ConversationViewer | Event-driven | Yes (16ms + microtask + coalesce) | No | — |
 
 ### Why conversation-viewer has no dirty check
@@ -257,7 +257,7 @@ instead of 5 individual lines. This saves vertical space and reduces render over
 ### Why no strict batching at spawn level
 Unlike the batch orchestrator (which debounces completions), spawns do not need a separate buffer because:
 - `AgentManager.spawn()` is synchronous — all records are added in the same call stack
-- The widget timer (200ms active) sees all records at once
+- The widget timer (160ms active) sees all records at once
 - The dashboard requestRender is already rate limited at 16ms
 
 The debounce in `debouncedUpdate()` only prevents `widget.update()` from being called 20 times for 20 spawns — snapshot build and `listAgents()` sort are reduced from 20 to 2 calls.
