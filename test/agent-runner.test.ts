@@ -628,6 +628,93 @@ describe("agent-runner final output capture", () => {
     }
   });
 
+  it("parses and renders a revised stuck handoff after validation self-healing", async () => {
+    const fenced = (value: unknown) => ["```json", JSON.stringify(value), "```"].join("\n");
+    const initialHandoff = fenced({
+      type: "handoff",
+      status: "partial",
+      summary: "Initial incomplete result",
+      findings: ["Started the work"],
+    });
+    const revisedHandoff = fenced({
+      type: "handoff",
+      status: "stuck",
+      summary: "Blocked on missing credentials",
+      findings: ["Cannot continue without the required credential"],
+      escalationReason: "Requires maintainer secret provisioning",
+    });
+    const failValidation = fenced({ overallPassed: false, summary: "missing blocker evidence" });
+    const passValidation = fenced({ overallPassed: true, summary: "good" });
+
+    const makeScriptedSession = (outputs: string[]) => {
+      const listeners: Array<(event: AgentSessionEvent) => void> = [];
+      let call = 0;
+      const scripted = {
+        messages: [] as AgentSession["messages"],
+        subscribe: vi.fn((listener: (event: AgentSessionEvent) => void) => {
+          listeners.push(listener);
+          return () => {};
+        }),
+        prompt: vi.fn(async () => {
+          const text = outputs[Math.min(call, outputs.length - 1)];
+          call++;
+          scripted.messages.push({
+            role: "assistant",
+            content: [{ type: "text", text }],
+          } as AgentSession["messages"][number]);
+        }),
+        abort: vi.fn(),
+        steer: vi.fn(),
+        getActiveToolNames: vi.fn(() => ["read"]),
+        setActiveToolsByName: vi.fn(),
+        setSessionName: vi.fn(),
+        bindExtensions: vi.fn(async () => {}),
+      } as unknown as AgentSession;
+      return scripted;
+    };
+
+    const mainSession = makeScriptedSession([initialHandoff, revisedHandoff]);
+    const firstValidator = makeScriptedSession([failValidation]);
+    const secondValidator = makeScriptedSession([passValidation]);
+    createAgentSession
+      .mockResolvedValueOnce({ session: mainSession })
+      .mockResolvedValueOnce({ session: firstValidator })
+      .mockResolvedValueOnce({ session: secondValidator });
+
+    const baseConfig = {
+      name: "Explore",
+      description: "Explore",
+      builtinToolNames: ["read"],
+      extensions: false,
+      skills: false,
+      systemPrompt: "You are Explore.",
+      promptMode: "replace" as const,
+      inheritContext: false,
+      runInBackground: false,
+      isolated: false,
+    };
+    vi.mocked(getAgentConfig).mockImplementation((type) => ({
+      ...baseConfig,
+      name: type,
+      handoff: type === "general-purpose",
+      validators: type === "general-purpose" ? [{ agentId: "validator-agent", criteria: ["reports blockers correctly"] }] : undefined,
+    }) as ReturnType<typeof getAgentConfig>);
+
+    try {
+      const result = await runAgent(ctx, "general-purpose", "do work", { pi });
+
+      expect(result.handoff?.status).toBe("stuck");
+      expect(result.handoff?.escalationReason).toBe("Requires maintainer secret provisioning");
+      expect(result.responseText).toContain("[Handoff: stuck (escalated)]");
+      expect(result.responseText).toContain("Escalation Reason: Requires maintainer secret provisioning");
+      expect(result.responseText).not.toContain("[Handoff: partial]");
+      expect(result.validated).toBe(true);
+    } finally {
+      vi.mocked(getAgentConfig).mockReset();
+      vi.mocked(getAgentConfig).mockReturnValue(baseConfig as ReturnType<typeof getAgentConfig>);
+    }
+  });
+
   it("sets the agent name as session name before binding extensions", async () => {
     const { session } = createSession("NAMED");
     createAgentSession.mockResolvedValue({ session });

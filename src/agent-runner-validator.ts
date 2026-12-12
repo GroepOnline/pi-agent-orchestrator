@@ -22,6 +22,7 @@
 
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type EffectiveConfig, getAgentConfig } from "./agent-types.js";
 import type { CompactionSnapshot } from "./compaction-snapshot.js";
 import type { HookRegistry } from "./hooks.js";
 import { logger } from "./logger.js";
@@ -43,6 +44,8 @@ import {
 export interface ValidatorRunOptions {
   pi: ExtensionAPI;
   model?: Model<Api>;
+  cwd?: string;
+  parentConfig?: EffectiveConfig;
   isolated: boolean;
   skipValidators: boolean;
   levelLimit: number;
@@ -82,6 +85,8 @@ export type ResumeAgentFn = (
 export interface ValidationDeps {
   pi: ExtensionAPI;
   model?: Model<Api>;
+  /** Worker checkout to inspect. For worktree workers this is the temporary worktree cwd. */
+  cwd?: string;
   /** Optional resolved model override for adversarial validators (takes precedence over `model`). */
   validatorModel?: Model<Api>;
   /**
@@ -165,6 +170,19 @@ export function resolveValidatorModel(
   return deps.model;
 }
 
+
+/**
+ * Validators review untrusted worker output. They must never mutate the
+ * checkout they inspect, even when a custom profile forgets to constrain its
+ * own tools. `read`/`grep` are sufficient for evidence inspection; `bash` is
+ * deliberately outside the floor because it is a mutation primitive too.
+ */
+const VALIDATOR_PARENT_CONFIG: EffectiveConfig = {
+  builtinToolNames: ["read", "grep"],
+  extensions: false,
+  skills: false,
+};
+
 // ── Extracted Validation Loop ──────────────────────────────────────────────
 
 /**
@@ -210,10 +228,24 @@ export async function runAdversarialValidation(
       validatorCount: validators.length,
     }).catch(() => {});
 
-    const validatorPromises = validators.map((v) =>
-      deps.runAgent(ctx, v.agentId, buildValidatorPrompt(currentText, v.criteria, agentDescription), {
+    const validatorPromises = validators.map((v) => {
+      if (getAgentConfig(v.agentId)?.enabled === false) {
+        return Promise.resolve({
+          agentId: v.agentId,
+          passed: false,
+          criteria: v.criteria.map((criterion) => ({
+            criterion,
+            passed: false,
+            feedback: "Validator profile is disabled",
+          })),
+          summary: `Validator profile "${v.agentId}" is disabled`,
+        });
+      }
+      return deps.runAgent(ctx, v.agentId, buildValidatorPrompt(currentText, v.criteria, agentDescription), {
         pi: deps.pi,
         model: effectiveValidatorModel,
+        cwd: deps.cwd,
+        parentConfig: VALIDATOR_PARENT_CONFIG,
         isolated: true,
         skipValidators: true,
         levelLimit: 0,
@@ -226,8 +258,8 @@ export async function runAdversarialValidation(
           passed: false,
           criteria: [],
           summary: `Validator error: ${err instanceof Error ? err.message : String(err)}`,
-        })),
-    );
+        }));
+    });
 
     validationResults = await Promise.all(validatorPromises);
     validated = validationResults.every((r) => r.passed);

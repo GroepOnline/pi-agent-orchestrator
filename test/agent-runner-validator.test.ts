@@ -7,6 +7,7 @@ import type {
   ValidationDeps,
 } from "../src/agent-runner-validator.js";
 import { resolveValidatorModel, runAdversarialValidation } from "../src/agent-runner-validator.js";
+import { registerAgents } from "../src/agent-types.js";
 import type { AgentConfig } from "../src/types.js";
 
 // Structurally complete AgentConfig fixture: the return-type annotation makes
@@ -178,6 +179,60 @@ describe("runAdversarialValidation", () => {
     expect(resumeAgent).toHaveBeenCalledTimes(1);
     expect(onValidationComplete).toHaveBeenCalled();
     expect(out.validated).toBe(false);
+  });
+
+
+  it("runs validators in the worker checkout with a strict read-only tool floor", async () => {
+    const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+    await runAdversarialValidation(
+      session,
+      ctx,
+      "original",
+      makeConfig([{ agentId: "v1", criteria: ["is correct"] }]),
+      "agent-1",
+      passDeps({ runAgent, cwd: "/tmp/pi-worker-worktree" }),
+    );
+
+    const options = runAgent.mock.calls[0][3];
+    expect(options.cwd).toBe("/tmp/pi-worker-worktree");
+    expect(options.parentConfig).toEqual({
+      builtinToolNames: ["read", "grep"],
+      extensions: false,
+      skills: false,
+    });
+  });
+
+  it("fails closed without executing a disabled validator profile", async () => {
+    registerAgents(new Map([["DisabledValidator", {
+      name: "DisabledValidator",
+      description: "disabled validator",
+      systemPrompt: "validate",
+      promptMode: "replace",
+      extensions: false,
+      skills: false,
+      enabled: false,
+    }]]));
+    try {
+      const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+      const out = await runAdversarialValidation(
+        session,
+        ctx,
+        "original",
+        makeConfig([{ agentId: "DisabledValidator", criteria: ["is correct"] }]),
+        "agent-1",
+        passDeps({ runAgent }),
+      );
+
+      expect(runAgent).not.toHaveBeenCalled();
+      expect(out.validated).toBe(false);
+      expect(out.validationResults?.[0]).toMatchObject({
+        agentId: "DisabledValidator",
+        passed: false,
+      });
+      expect(out.validationResults?.[0].summary).toMatch(/disabled/i);
+    } finally {
+      registerAgents(new Map());
+    }
   });
 
   it("dispatches validation:start and validation:end hooks", async () => {
