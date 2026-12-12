@@ -1192,6 +1192,7 @@ export async function runAgent(
       {
         pi: options.pi,
         model: activeWorkerModel,
+        cwd: effectiveCwd,
         validatorModelSetting: resolveRoleModel(loadedSettings, "validator"),
         signal: options.signal,
         hooks: options.hooks,

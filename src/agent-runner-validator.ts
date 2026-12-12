@@ -221,6 +221,7 @@ export async function runAdversarialValidation(
   let validationResults: ValidationResult[] | undefined;
   let validated: boolean | undefined;
   let retries = 0;
+  const hasDisabledValidator = validators.some((v) => getAgentConfig(v.agentId)?.enabled === false);
 
   while (retries <= VALIDATION_MAX_RETRIES) {
     deps.hooks?.dispatch("validation:start", agentId, {
@@ -269,7 +270,7 @@ export async function runAdversarialValidation(
       results: validationResults,
     }).catch(() => {});
 
-    if (validated || retries >= VALIDATION_MAX_RETRIES) {
+    if (validated || hasDisabledValidator || retries >= VALIDATION_MAX_RETRIES) {
       deps.onValidationComplete?.(validationResults);
       break;
     }

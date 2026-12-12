@@ -214,16 +214,18 @@ describe("runAdversarialValidation", () => {
     }]]));
     try {
       const runAgent = vi.fn<RunAgentFn>(async () => ({ responseText: passJson() }));
+      const resumeAgent = vi.fn<ResumeAgentFn>(async () => "revised");
       const out = await runAdversarialValidation(
         session,
         ctx,
         "original",
         makeConfig([{ agentId: "DisabledValidator", criteria: ["is correct"] }]),
         "agent-1",
-        passDeps({ runAgent }),
+        passDeps({ runAgent, resumeAgent }),
       );
 
       expect(runAgent).not.toHaveBeenCalled();
+      expect(resumeAgent).not.toHaveBeenCalled();
       expect(out.validated).toBe(false);
       expect(out.validationResults?.[0]).toMatchObject({
         agentId: "DisabledValidator",
