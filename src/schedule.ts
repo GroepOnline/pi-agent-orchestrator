@@ -20,6 +20,8 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Cron } from "croner";
 import type { AgentManager } from "./agent-manager.js";
+import { resolveTurnBudget } from "./agent-runner.js";
+import { getAgentConfig } from "./agent-types.js";
 import { logger } from "./logger.js";
 import { resolveModel } from "./model-resolver.js";
 import type { ScheduleStore } from "./schedule-store.js";
@@ -364,7 +366,7 @@ export class SubagentScheduler {
       if (typeof r !== "string") resolvedModel = r;
     }
 
-    const tracker = this.agentActivity ? createActivityTracker(job.max_turns) : undefined;
+    const tracker = this.agentActivity ? createActivityTracker(resolveTurnBudget(job.max_turns, getAgentConfig(job.subagent_type)?.maxTurns)) : undefined;
     let agentId: string;
     try {
       agentId = manager.spawn(pi, ctx, job.subagent_type, job.prompt, {
