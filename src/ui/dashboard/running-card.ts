@@ -1,5 +1,6 @@
 import type { AgentRecord } from "../../types.js";
 import { getDisplayName } from "../agent-format.js";
+import { isMotionDisabled } from "../animation.js";
 import { breatheTone, MOTION } from "../motion.js";
 import type { BoxChars, DashboardTheme } from "../theme.js";
 import { fastTruncate, padAndTruncate } from "../theme.js";
@@ -33,7 +34,7 @@ export function renderRunningCard(
   const currentActivity = activityText(rec, activity);
   // Use elapsed clock time so cadence changes do not speed up the gutter.
   const tone = breatheTone(state.elapsedMs ?? 0, MOTION.duration.breathe);
-  const breathing = tone >= MOTION.amplitude.breatheTones - 1;
+  const breathing = !isMotionDisabled() && tone >= MOTION.amplitude.breatheTones - 1;
   const activityGlyph = rec.status === "running" && breathing ? `${th.accent}┊${th.reset}` : `${th.dim}┊${th.reset}`;
   const background = selected ? (th.bgSelected || th.bgCard || "") : (th.bgCard || "");
 

@@ -271,6 +271,10 @@ export function isReducedMotion(): boolean {
   return activeAnimationProfile === "reduced";
 }
 
+export function isMotionDisabled(): boolean {
+  return activeAnimationProfile === "none";
+}
+
 export function getSpinnerFrame(frame: number): string {
   if (SPINNER.length === 0) return "";
   const index = isReducedMotion() ? 0 : positiveModulo(frame, SPINNER.length);

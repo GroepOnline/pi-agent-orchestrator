@@ -15,7 +15,7 @@ import {
   getPromptModeLabel,
 } from "./agent-format.js";
 import type { AgentActivity } from "./agent-ui-types.js";
-import { getAgentSpinnerFrame } from "./animation.js";
+import { getAgentSpinnerFrame, isMotionDisabled } from "./animation.js";
 import { frameIndexAt, MOTION, settleLevel } from "./motion.js";
 import { activeTheme, fastTruncate, type Theme } from "./theme.js";
 
@@ -111,7 +111,7 @@ function renderFinishedLine(agent: AgentRecord, activity: AgentActivity | undefi
   if (agent.status === "completed") {
     // A finished agent blooms on completion and settles to dim: the shared
     // spring drives the crossover, so the emphasis decays instead of snapping.
-    const cooled = settleLevel(Date.now() - (agent.completedAt ?? Date.now())) >= 0.5;
+    const cooled = isMotionDisabled() || settleLevel(Date.now() - (agent.completedAt ?? Date.now())) >= 0.5;
     icon = theme.fg(cooled ? "dim" : "success", "✓");
     statusText = "";
   } else if (agent.status === "steered") {

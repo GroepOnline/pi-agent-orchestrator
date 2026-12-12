@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRecord } from "../src/types.js";
+import { setSpinnerStyle } from "../src/ui/animation.js";
 
 // Mock external dependencies
 vi.mock("../src/ui/tui-shim.js", () => ({
@@ -124,6 +125,7 @@ function makeState(overrides: {
   selectedIds?: Set<string>;
   frame?: number;
   agentActivity?: Map<string, unknown>;
+  elapsedMs?: number;
 } = {}) {
   const agents = overrides.agents ?? [makeRecord()];
   return {
@@ -132,8 +134,11 @@ function makeState(overrides: {
     selectedIds: overrides.selectedIds ?? new Set<string>(),
     frame: overrides.frame ?? 0,
     agentActivity: overrides.agentActivity ?? new Map(),
+    elapsedMs: overrides.elapsedMs,
   };
 }
+
+afterEach(() => setSpinnerStyle("orchestrator"));
 
 describe("renderRunningCard", () => {
   it("returns an array of lines for a running card", () => {
@@ -261,4 +266,18 @@ describe("renderRunningCard", () => {
     expect(Array.isArray(result)).toBe(true);
     expect(result.length).toBeGreaterThanOrEqual(4);
   });
+  it("does not pulse the activity gutter when motion is disabled", () => {
+    setSpinnerStyle("none");
+    const rec = makeRecord({ status: "running" });
+    const state = makeState({
+      agents: [rec],
+      elapsedMs: 1000,
+      agentActivity: new Map([["agent-1", { message: "Processing query", turnCount: 1 }]]),
+    });
+    const result = renderRunningCard(rec, 80, th, box, state);
+    const activityLine = result.find((line) => line.includes("Processing query")) ?? "";
+    expect(activityLine).not.toContain(th.accent);
+    expect(activityLine).toContain(th.dim);
+  });
+
 });
