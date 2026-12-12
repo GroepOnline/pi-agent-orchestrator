@@ -115,6 +115,10 @@ export function normalizeMaxTurns(n: number | undefined): number | undefined {
   return Math.max(1, Math.floor(n));
 }
 
+export function resolveTurnBudget(override?: number, profileLimit?: number): number | undefined {
+  return normalizeMaxTurns(override ?? profileLimit ?? defaultMaxTurns);
+}
+
 export function getDefaultMaxTurns(): number | undefined {
   return defaultMaxTurns;
 }
@@ -885,7 +889,7 @@ export async function runAgent(
   let tokensOut = 0;
   let tokensCacheWrite = 0;
   let latencyToFirstToken: number | undefined;
-  const maxTurns = normalizeMaxTurns(options.maxTurns ?? agentConfig?.maxTurns ?? defaultMaxTurns);
+  const maxTurns = resolveTurnBudget(options.maxTurns, agentConfig?.maxTurns);
   let softLimitReached = false;
   let aborted = false;
   let timedOut = false;

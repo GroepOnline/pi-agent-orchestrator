@@ -1,5 +1,7 @@
 import type { AgentRecord } from "../../types.js";
 import { getDisplayName } from "../agent-format.js";
+import { isMotionDisabled } from "../animation.js";
+import { breatheTone, MOTION } from "../motion.js";
 import type { BoxChars, DashboardTheme } from "../theme.js";
 import { fastTruncate, padAndTruncate } from "../theme.js";
 import { visibleWidth } from "../tui-shim.js";
@@ -30,7 +32,10 @@ export function renderRunningCard(
   const gap = Math.max(1, contentW - visibleWidth(left) - visibleWidth(stats));
   const description = rec.description || "No task description provided";
   const currentActivity = activityText(rec, activity);
-  const activityGlyph = rec.status === "running" ? `${th.accent}┊${th.reset}` : `${th.dim}┊${th.reset}`;
+  // Use elapsed clock time so cadence changes do not speed up the gutter.
+  const tone = breatheTone(state.elapsedMs ?? 0, MOTION.duration.breathe);
+  const breathing = !isMotionDisabled() && tone >= MOTION.amplitude.breatheTones - 1;
+  const activityGlyph = rec.status === "running" && breathing ? `${th.accent}┊${th.reset}` : `${th.dim}┊${th.reset}`;
   const background = selected ? (th.bgSelected || th.bgCard || "") : (th.bgCard || "");
 
   const wrapBackground = (line: string): string => {
@@ -51,8 +56,13 @@ export function renderRunningCard(
     cardLine(`${activityGlyph} ${th.dim}${fastTruncate(currentActivity, Math.max(1, contentW - 2))}${th.reset}`),
   ];
 
-  if (rec.status === "running" && activity?.maxTurns) {
-    lines.push(cardLine(`${th.dim}turn budget${th.reset}  ${renderTurnProgress(activity.turnCount, activity.maxTurns, 14, th)}`));
+  if (rec.status === "running") {
+    // Reserved for the whole run: the row is present from the first frame —
+    // even before the activity entry exists — so the card does not grow a
+    // line (and shove its neighbours down) once a turn budget becomes known.
+    const maxTurns = activity?.maxTurns ?? null;
+    const label = maxTurns === null || maxTurns <= 0 ? "turns" : "turn budget";
+    lines.push(cardLine(`${th.dim}${label}${th.reset}  ${renderTurnProgress(activity?.turnCount ?? 0, maxTurns, 14, th)}`));
   }
 
   lines.push(wrapBackground(` ${th.border}${box.bl}${box.h.repeat(Math.max(0, cardW - 2))}${box.br}${th.reset}`));

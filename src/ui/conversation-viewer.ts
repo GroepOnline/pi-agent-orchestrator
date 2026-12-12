@@ -13,6 +13,7 @@ import { getLifetimeTotal, getSessionContextPercent } from "../usage.js";
 import { buildInvocationTags, describeActivity, formatDuration, formatSessionTokens, getDisplayName, getPromptModeLabel } from "./agent-format.js";
 import type { AgentActivity } from "./agent-ui-types.js";
 import { getTimeSpinnerFrame } from "./animation.js";
+import { RenderScheduler } from "./render-scheduler.js";
 import { activeTheme, fastTruncate, getBoxChars, padAndTruncate, type Theme } from "./theme.js";
 import { type Component, matchesKey, type TUI, visibleWidth, wrapTextWithAnsi } from "./tui-shim.js";
 
@@ -44,17 +45,8 @@ export class ConversationViewer implements Component {
 
   // ── Performance: debounced render ──
 
-  /** Timestamp of the last actual render for rate limiting. */
-  private lastRenderTime = 0;
-
-  /** True while a microtask render is pending. */
-  private renderPending = false;
-
-  /** Coalesce timer handle for scheduling a render after rate-limit window. */
-  private coalesceTimer: ReturnType<typeof setTimeout> | null = null;
-
-  /** Minimum gap between consecutive renders (60 fps cap). */
-  private static readonly MIN_RENDER_GAP_MS = 16;
+  /** Shared debounce/rate-limit policy — same frame budget as every surface. */
+  private readonly renderScheduler: RenderScheduler;
 
   // ── Performance: incremental content cache ──
 
@@ -75,6 +67,10 @@ export class ConversationViewer implements Component {
     private theme: Theme,
     private done: (result: undefined) => void,
   ) {
+    this.renderScheduler = new RenderScheduler({
+      requestFrame: () => this.tui.requestRender?.(),
+      isClosed: () => this.closed,
+    });
     this.unsubscribe = session.subscribe(() => {
       if (this.closed) return;
       this.requestRender();
@@ -82,42 +78,12 @@ export class ConversationViewer implements Component {
   }
 
   /**
-   * Debounced render request with rate limiting.
-   * Coalesces rapid session events into a single render via queueMicrotask.
-   * Falls back to setTimeout when rate-limited to ensure the final state
-   * is always rendered, even if session events stop during a rate-limit window.
-   * Never renders more than ~60fps.
+   * Debounced render request. Coalesces rapid session events through the
+   * shared `RenderScheduler` so the viewer and the dashboard cannot drift apart
+   * on frame budgets.
    */
   private requestRender(): void {
-    if (this.closed) return;
-
-    const now = Date.now();
-    const elapsed = now - this.lastRenderTime;
-
-    // Rate limit: if we rendered within the last MIN_RENDER_GAP_MS,
-    // schedule a coalesced render after the window expires.
-    if (this.lastRenderTime > 0 && elapsed < ConversationViewer.MIN_RENDER_GAP_MS) {
-      if (!this.coalesceTimer && !this.renderPending) {
-        this.coalesceTimer = setTimeout(() => {
-          this.coalesceTimer = null;
-          this.lastRenderTime = 0; // force allow
-          this.requestRender();
-        }, ConversationViewer.MIN_RENDER_GAP_MS - elapsed);
-      }
-      return;
-    }
-
-    // Avoid stacking multiple microtasks during synchronous event bursts.
-    if (this.renderPending) return;
-
-    this.renderPending = true;
-
-    queueMicrotask(() => {
-      this.renderPending = false;
-      if (this.closed) return;
-      this.lastRenderTime = Date.now();
-      this.tui.requestRender();
-    });
+    this.renderScheduler.request();
   }
 
   handleInput(data: string): void {
@@ -252,10 +218,7 @@ export class ConversationViewer implements Component {
 
   dispose(): void {
     this.closed = true;
-    if (this.coalesceTimer) {
-      clearTimeout(this.coalesceTimer);
-      this.coalesceTimer = null;
-    }
+    this.renderScheduler.dispose();
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = undefined;
