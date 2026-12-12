@@ -282,7 +282,7 @@ export async function runAdversarialValidation(
 
     // Self-healing feedback
     const failedFeedback = validationResults
-      .filter((r) => !r.passed)
+      .filter((r) => !r.passed && !disabledValidatorIds.has(r.agentId))
       .map((r) => {
         const failedCriteria = r.criteria.filter((c) => !c.passed);
         const details = failedCriteria.length > 0

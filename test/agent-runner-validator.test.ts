@@ -270,6 +270,10 @@ describe("runAdversarialValidation", () => {
       expect(resumeAgent).toHaveBeenCalledTimes(1);
       expect(runAgent).toHaveBeenCalledTimes(2);
       expect(out.responseText).toBe("repaired output");
+      const repairPrompt = resumeAgent.mock.calls[0][1];
+      expect(repairPrompt).toContain("EnabledValidator");
+      expect(repairPrompt).not.toContain("DisabledValidator");
+      expect(repairPrompt).not.toContain("is reviewable");
       expect(out.validated).toBe(false);
       expect(out.validationResults?.find((result) => result.agentId === "DisabledValidator")?.passed).toBe(false);
     } finally {
