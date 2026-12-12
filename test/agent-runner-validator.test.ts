@@ -237,6 +237,46 @@ describe("runAdversarialValidation", () => {
     }
   });
 
+  it("still repairs enabled-validator failures when another validator is disabled", async () => {
+    registerAgents(new Map([["DisabledValidator", {
+      name: "DisabledValidator",
+      description: "disabled validator",
+      systemPrompt: "validate",
+      promptMode: "replace",
+      extensions: false,
+      skills: false,
+      enabled: false,
+    }]]));
+    try {
+      let enabledCalls = 0;
+      const runAgent = vi.fn<RunAgentFn>(async (_ctx, agentId) => {
+        expect(agentId).toBe("EnabledValidator");
+        enabledCalls++;
+        return { responseText: enabledCalls === 1 ? failJson() : passJson() };
+      });
+      const resumeAgent = vi.fn<ResumeAgentFn>(async () => "repaired output");
+      const out = await runAdversarialValidation(
+        session,
+        ctx,
+        "original",
+        makeConfig([
+          { agentId: "EnabledValidator", criteria: ["is correct"] },
+          { agentId: "DisabledValidator", criteria: ["is reviewable"] },
+        ]),
+        "agent-1",
+        passDeps({ runAgent, resumeAgent }),
+      );
+
+      expect(resumeAgent).toHaveBeenCalledTimes(1);
+      expect(runAgent).toHaveBeenCalledTimes(2);
+      expect(out.responseText).toBe("repaired output");
+      expect(out.validated).toBe(false);
+      expect(out.validationResults?.find((result) => result.agentId === "DisabledValidator")?.passed).toBe(false);
+    } finally {
+      registerAgents(new Map());
+    }
+  });
+
   it("dispatches validation:start and validation:end hooks", async () => {
     const hooks = {
       dispatch: vi.fn(async () => {}),
