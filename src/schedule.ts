@@ -361,28 +361,6 @@ export class SubagentScheduler {
       if (typeof r !== "string") resolvedModel = r;
     }
 
-    let agentId: string;
-    try {
-      agentId = manager.spawn(pi, ctx, job.subagent_type, job.prompt, {
-        description: job.description,
-        isBackground: true,
-        bypassQueue: true,
-        model: resolvedModel,
-        maxTurns: job.max_turns,
-        isolated: job.isolated,
-        thinkingLevel: job.thinking,
-        isolation: job.isolation,
-      });
-    } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
-      this.emit({ type: "error", jobId: id, error });
-      await store.update(id, { lastRun: new Date().toISOString(), lastStatus: "error" });
-      return;
-    }
-
-    this.emit({ type: "fired", jobId: id, agentId, name: job.name });
-
-    const record = manager.getRecord(agentId);
     const finalize = async (status: "success" | "error") => {
       const current = store.get(id);
       const isOneShot = current?.scheduleType === "once";
@@ -402,6 +380,29 @@ export class SubagentScheduler {
         if (updated) this.emit({ type: "updated", job: updated });
       }
     };
+
+    let agentId: string;
+    try {
+      agentId = manager.spawn(pi, ctx, job.subagent_type, job.prompt, {
+        description: job.description,
+        isBackground: true,
+        bypassQueue: true,
+        model: resolvedModel,
+        maxTurns: job.max_turns,
+        isolated: job.isolated,
+        thinkingLevel: job.thinking,
+        isolation: job.isolation,
+      });
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      this.emit({ type: "error", jobId: id, error });
+      await finalize("error");
+      return;
+    }
+
+    this.emit({ type: "fired", jobId: id, agentId, name: job.name });
+
+    const record = manager.getRecord(agentId);
 
     // AgentManager's promise resolves either way (its .catch returns ""), so we
     // can't infer success/failure from the promise — read record.status instead.

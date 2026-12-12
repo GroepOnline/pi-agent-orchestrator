@@ -1203,7 +1203,12 @@ export async function runAgent(
         resumeAgent,
       },
     );
-    responseText = result.responseText;
+    if (result.responseText !== responseText && agentConfig?.handoff) {
+      handoff = parseHandoff(result.responseText) ?? undefined;
+      responseText = handoff ? renderHandoffForParent(handoff) : result.responseText;
+    } else {
+      responseText = result.responseText;
+    }
     validationResults = result.validationResults;
     validated = result.validated;
   }
