@@ -4,6 +4,7 @@ import { type AgentToolResult, defineTool, getAgentDir } from "@earendil-works/p
 import { Type } from "@sinclair/typebox";
 import { waitForPromiseOrAbort } from "../abort-wait.js";
 import type { AgentManager } from "../agent-manager.js";
+import { invocationModelName } from "../agent-model-label.js";
 import { selectInitialAgentModel } from "../agent-model-selection.js";
 import { buildTypeListText, getDefaultJoinMode, getOrchestrationMode, isFreeModelsOnly, isSchedulingEnabled, reloadCustomAgents } from "../agent-registry.js";
 import { getDefaultMaxTurns, normalizeMaxTurns } from "../agent-runner.js";
@@ -683,9 +684,7 @@ Guidelines:
         ctx: piCtx, type: subagentType, profile: customConfig, settings, override: model,
         freeOnly: isFreeModelsOnly(),
       });
-      const modelName = preview && (preview.id !== piCtx.model?.id || preview.provider !== piCtx.model?.provider)
-        ? (preview.name ?? preview.id).replace(/^Claude\s+/i, "").toLowerCase()
-        : undefined;
+      const modelName = invocationModelName(preview, piCtx.model);
       const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurns());
       const agentInvocation: AgentInvocation = {
         modelName,

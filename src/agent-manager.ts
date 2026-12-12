@@ -534,6 +534,10 @@ export class AgentManager {
         signal: record.abortController!.signal,
         hooks: this.hooks,
         spawnedAt: record.spawnedAt,
+        onInitialModelName: (name) => {
+          if (record.invocation) record.invocation.modelName = name;
+          else if (name !== undefined) record.invocation = { modelName: name };
+        },
         onContextBuilt: (timestamp) => {
           record.contextBuiltAt = timestamp;
         },

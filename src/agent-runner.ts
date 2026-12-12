@@ -23,6 +23,7 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { isAbortError } from "./abort-wait.js";
+import { invocationModelName } from "./agent-model-label.js";
 import { isFreeModel, selectInitialAgentModel } from "./agent-model-selection.js";
 import { getPromptCompressionLevel, isFreeModelsOnly } from "./agent-registry.js";
 import {
@@ -387,6 +388,7 @@ export interface RunOptions {
   correlationId?: string;
   hooks?: HookRegistry;
   spawnedAt?: number;
+  onInitialModelName?: (name: string | undefined) => void;
   onContextBuilt?: (timestamp: number) => void;
   /** Resource quotas for this run. */
   quotas?: ResourceQuotas;
@@ -695,6 +697,7 @@ export async function runAgent(
     throw new AgentRunnerError("No model available for agent execution", "model_unavailable");
   }
 
+  options.onInitialModelName?.(invocationModelName(model, ctx.model));
   const thinkingLevel = options.thinkingLevel ?? agentConfig?.thinking;
 
   const sessionOpts: Parameters<typeof createAgentSession>[0] = {
