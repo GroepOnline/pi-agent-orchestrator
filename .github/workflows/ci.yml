@@ -320,13 +320,16 @@ jobs:
 
   required-gate:
     name: Required CI gate
-    # Run whenever the workflow itself was not cancelled. Using always() here
-    # makes the gate FAIL when a run is superseded via concurrency (upstream
-    # jobs report "cancelled"), leaving a spurious "Required CI gate" failure on
-    # every cancelled run and stalling auto-merge. !cancelled() still runs the
-    # gate on genuine upstream failures so real regressions are caught, but
-    # skips it when the run was cancelled.
-    if: ${{ !cancelled() }}
+    # This lightweight aggregator must stay present even when concurrency
+    # cancellation skips the heavy lanes: a skipped required check can satisfy
+    # branch protection. It re-reads the live PR state/head before trusting any
+    # dependency result. Only literal `closed` is inactive; missing or unknown
+    # state is an error and fails closed. Superseded heads stop before evidence
+    # evaluation, while the exact open head still evaluates every required lane.
+    if: always()
+    permissions:
+      contents: read
+      pull-requests: read
     needs:
       - quality
       - compatibility
@@ -336,7 +339,74 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Resolve live PR state
+        id: pr_state
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            if (context.eventName !== 'pull_request') {
+              core.setOutput('state', '');
+              core.setOutput('admission', 'true');
+              return;
+            }
+            const triggeredHead = context.payload.pull_request?.head?.sha || '';
+            core.setOutput('triggered_head', triggeredHead);
+            let admission = 'error';
+            try {
+              const { data: pr } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.payload.pull_request.number,
+              });
+              const liveHead = pr.head?.sha || '';
+              core.setOutput('state', pr.state || '');
+              core.setOutput('live_head', liveHead);
+              if ((pr.state || '') === 'closed') {
+                admission = 'inactive';
+              } else if ((pr.state || '') !== 'open') {
+                admission = 'error';
+              } else if (!triggeredHead || !liveHead) {
+                admission = 'error';
+              } else if (liveHead !== triggeredHead) {
+                admission = 'superseded';
+              } else {
+                admission = 'true';
+              }
+            } catch (error) {
+              core.warning(`pr state lookup failed, fail closed: ${error.message}`);
+              core.setOutput('state', '');
+            }
+            core.setOutput('admission', admission);
+      - name: Reject inactive or superseded admission
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_STATE: ${{ steps.pr_state.outputs.state }}
+          LIVE_HEAD: ${{ steps.pr_state.outputs.live_head }}
+          TRIGGERED_HEAD: ${{ steps.pr_state.outputs.triggered_head }}
+          ADMISSION: ${{ steps.pr_state.outputs.admission }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            exit 0
+          fi
+          if [[ "$ADMISSION" = "inactive" && "$PR_STATE" = "closed" ]]; then
+            echo "::notice::PR is closed; required-gate admission no longer applies"
+            exit 0
+          fi
+          if [[ "$PR_STATE" != "open" || -z "$LIVE_HEAD" || -z "$TRIGGERED_HEAD" || "$ADMISSION" = "error" ]]; then
+            echo "::error::live/triggered PR state or head unknown; fail closed"
+            exit 1
+          fi
+          if [[ "$ADMISSION" = "superseded" || "$LIVE_HEAD" != "$TRIGGERED_HEAD" ]]; then
+            echo "::notice::live PR head superseded this triggered head; fail fast"
+            exit 1
+          fi
+          if [[ "$ADMISSION" != "true" ]]; then
+            echo "::error::unexpected PR admission state '$ADMISSION'; fail closed"
+            exit 1
+          fi
       - name: Verify required jobs
+        if: steps.pr_state.outputs.admission == 'true'
         env:
           QUALITY_RESULT: ${{ needs.quality.result }}
           COMPATIBILITY_RESULT: ${{ needs.compatibility.result }}

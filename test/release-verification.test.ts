@@ -216,15 +216,55 @@ describe("Node.js version consistency", () => {
     expect(qualityJob).not.toMatch(/^\s*git fetch origin main\s*$/m);
   });
 
-  it("Required CI gate skips (not fails) when a run is cancelled via concurrency", () => {
+  it("Required CI gate stays present and admits only exact open heads", () => {
     const ci = readRoot(".github/workflows/ci.yml");
     const gate = ci.match(/\n {2}required-gate:[\s\S]*$/)?.[0] ?? "";
     expect(gate).toContain("name: Required CI gate");
-    // always() makes the gate FAIL on concurrency-cancelled runs, leaving a
-    // spurious required-check failure that stalls auto-merge. !cancelled()
-    // skips the gate on cancellation while still catching genuine failures.
-    expect(gate).toMatch(/if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}/);
-    expect(gate).not.toMatch(/if:\s*always\(\)/);
+    // A skipped required check can satisfy branch protection, so the small
+    // aggregator stays present and fail-closed instead of disappearing on a
+    // concurrency-cancelled run. Live-state admission is what prevents zombie
+    // evidence evaluation; cancellation is not admission evidence.
+    expect(gate).toContain("if: always()");
+    expect(gate).not.toContain("if: $" + "{{ !cancelled() }}");
+    expect(gate).toContain("pull-requests: read");
+    expect(gate).toContain("if ((pr.state || '') === 'closed') {");
+    expect(gate).toContain("} else if ((pr.state || '') !== 'open') {");
+    expect(gate).toContain("admission = 'superseded'");
+    expect(gate).toContain("if: steps.pr_state.outputs.admission == 'true'");
+
+    const scriptMatch = gate.match(/script: \|\n([\s\S]*?)\n {6}- name: Reject inactive/);
+    expect(scriptMatch).toBeTruthy();
+    const script = (scriptMatch?.[1] ?? "")
+      .split("\n")
+      .map((line) => line.replace(/^ {12}/, ""))
+      .join("\n");
+    const harness = [
+      "const run = async (core, context, github) => {",
+      script,
+      "};",
+      "const results = [];",
+      "const core = { setOutput(k, v) { if (k === 'admission') results.push(v); }, warning() {} };",
+      "const context = {eventName:'pull_request', repo:{}, payload:{pull_request:{number:1,head:{sha:'tip'}}}};",
+      "for (const data of [{state:'closed'}, {}, {head:{sha:'tip'}}, {state:'unknown',head:{sha:'tip'}},",
+      "                     {state:'open'}, {state:'open',head:{sha:'old'}}, {state:'open',head:{sha:'tip'}}, null]) {",
+      "  await run(core, context, {rest:{pulls:{get:async () => ({data})}}});",
+      "}",
+      "console.log(JSON.stringify(results));",
+    ].join("\n");
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", harness], {
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual([
+      "inactive",
+      "error",
+      "error",
+      "error",
+      "error",
+      "superseded",
+      "true",
+      "error",
+    ]);
   });
 });
 
